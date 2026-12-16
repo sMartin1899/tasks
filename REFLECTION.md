@@ -1,0 +1,40 @@
+# Reflection
+
+## PR #1: Add collections to the notes page
+
+**Command:** `/code-refactoring:refactor-clean`, a third-party command by
+wshobson. The original `wshobson/commands` repository is archived, so I used the
+maintained version from `wshobson/agents`.
+**Run on:** the diff of PR #1 (`master...collections`), before merging.
+
+### Finding
+
+Deleting a collection changed `updated_at`, the "last edited" time, on every note
+in it. Nobody had edited those notes, but they jumped to the top of the list after
+a refresh.
+
+Where: `supabase/migrations/20261216200545_link_notes_to_collections.sql`, line 11.
+
+### My notes
+
+I chose to fix this one first because it is more important than the smaller
+findings (the "All notes" button label and a repeated check).
+
+- This would be important in case auditing would need to be made on when
+  particular tasks were added.
+- It would also create an unnecessary use of re-writing information that does not
+  need to be rewritten.
+
+### Change made
+
+- **Cause:** when a collection is deleted, the database clears `collection_id` on
+  its notes. That counts as an update, so the trigger that sets `updated_at` ran.
+- **Fix:** a new migration,
+  `20261216211517_keep_note_dates_on_collection_delete.sql`, makes the trigger skip
+  updates that the database makes itself. `updated_at` is no longer rewritten. Each
+  note still gets one necessary change: its `collection_id` is cleared.
+- **Not affected:** `created_at`, which records when a note was added, was already
+  correct. The problem was only with `updated_at`.
+- **Tested** on a temporary local database: the check failed before the fix and
+  passes after it. Editing a note, or moving it in or out of a collection by hand,
+  still changes `updated_at`.

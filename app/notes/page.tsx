@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
-import { getCurrentUserId, listNotes } from "@/app/lib/db";
+import { getCurrentUserId, listCollections, listNotes } from "@/app/lib/db";
 
 import { NotesApp } from "./notes-app";
 
@@ -17,18 +17,28 @@ async function Notes() {
     redirect("/auth/login");
   }
 
-  const result = await listNotes();
+  const [notes, collections] = await Promise.all([
+    listNotes(),
+    listCollections(),
+  ]);
+  const failed = !notes.ok ? notes : !collections.ok ? collections : null;
 
-  if (!result.ok) {
+  if (!notes.ok || !collections.ok) {
     return (
       <p role="alert" className="text-destructive">
-        {result.error}
+        {failed?.error}
       </p>
     );
   }
 
   // The key resets the editor if a different user signs in.
-  return <NotesApp key={userId} initialNotes={result.data} />;
+  return (
+    <NotesApp
+      key={userId}
+      initialNotes={notes.data}
+      initialCollections={collections.data}
+    />
+  );
 }
 
 export default function NotesPage() {
