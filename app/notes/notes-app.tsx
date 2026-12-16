@@ -9,11 +9,20 @@ import {
   useTransition,
 } from "react";
 
-import { createNote, deleteNote, type Note, updateNote } from "@/app/lib/db";
+import {
+  type Collection,
+  createNote,
+  deleteNote,
+  type Note,
+  updateNote,
+} from "@/app/lib/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
+
+import { CollectionsBar, type Filter } from "./collections-bar";
+import { selectClassName } from "./select-class-name";
 
 const noSubscription = () => () => {};
 
@@ -31,19 +40,39 @@ function LocalTime({ value }: { value: string }) {
   return <time dateTime={value}>{text}</time>;
 }
 
-export function NotesApp({ initialNotes }: { initialNotes: Note[] }) {
+export function NotesApp({
+  initialNotes,
+  initialCollections,
+}: {
+  initialNotes: Note[];
+  initialCollections: Collection[];
+}) {
   const [notes, setNotes] = useState(initialNotes);
+  const [collections, setCollections] = useState(initialCollections);
+  const [filter, setFilter] = useState<Filter>("all");
   // A note's id, "new" for an unsaved note, or null when the editor is closed.
   const [openId, setOpenId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [collectionId, setCollectionId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const openNote = notes.find((note) => note.id === openId);
   const dirty =
     openId !== null &&
-    (title !== (openNote?.title ?? "") || body !== (openNote?.body ?? ""));
+    (title !== (openNote?.title ?? "") ||
+      body !== (openNote?.body ?? "") ||
+      (openNote !== undefined && collectionId !== openNote.collection_id));
+
+  const filterCollection = collections.find(({ id }) => id === filter);
+  const visibleNotes = notes.filter(
+    (note) =>
+      filter === "all" ||
+      (filter === "none"
+        ? note.collection_id === null
+        : note.collection_id === filter),
+  );
 
   useEffect(() => {
     if (!dirty) return;
@@ -57,7 +86,31 @@ export function NotesApp({ initialNotes }: { initialNotes: Note[] }) {
     setOpenId(id);
     setTitle(note?.title ?? "");
     setBody(note?.body ?? "");
+    // A new note starts in the collection being viewed.
+    setCollectionId(note ? note.collection_id : (filterCollection?.id ?? null));
     setError(null);
+  }
+
+  function collectionSaved(saved: Collection) {
+    setCollections((current) =>
+      [...current.filter(({ id }) => id !== saved.id), saved].sort((a, b) =>
+        a.name.localeCompare(b.name),
+      ),
+    );
+    setFilter(saved.id);
+  }
+
+  function collectionDeleted(deletedId: string) {
+    setCollections((current) => current.filter(({ id }) => id !== deletedId));
+    setNotes((current) =>
+      current.map((note) =>
+        note.collection_id === deletedId
+          ? { ...note, collection_id: null }
+          : note,
+      ),
+    );
+    setCollectionId((current) => (current === deletedId ? null : current));
+    setFilter("all");
   }
 
   function save(event: FormEvent) {
@@ -65,12 +118,13 @@ export function NotesApp({ initialNotes }: { initialNotes: Note[] }) {
     if (openId === null || pending) return;
     setError(null);
 
+    const input = { title, body, collection_id: collectionId };
     startTransition(async () => {
       try {
         const result =
           openId === "new"
-            ? await createNote({ title, body })
-            : await updateNote(openId, { title, body });
+            ? await createNote(input)
+            : await updateNote(openId, input);
         if (!result.ok) {
           setError(result.error);
           return;
@@ -119,11 +173,20 @@ export function NotesApp({ initialNotes }: { initialNotes: Note[] }) {
             <Plus /> New
           </Button>
         </div>
-        {notes.length === 0 ? (
-          <p className="text-sm text-muted-foreground">You have no notes yet.</p>
+        <CollectionsBar
+          collections={collections}
+          filter={filter}
+          onFilterChange={setFilter}
+          onSaved={collectionSaved}
+          onDeleted={collectionDeleted}
+        />
+        {visibleNotes.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            {notes.length === 0 ? "You have no notes yet." : "No notes here."}
+          </p>
         ) : (
           <ul className="flex flex-col gap-1">
-            {notes.map((note) => (
+            {visibleNotes.map((note) => (
               <li key={note.id}>
                 <button
                   type="button"
@@ -172,6 +235,22 @@ export function NotesApp({ initialNotes }: { initialNotes: Note[] }) {
               value={title}
               onChange={(event) => setTitle(event.target.value)}
             />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="note-collection">Collection</Label>
+            <select
+              id="note-collection"
+              className={selectClassName}
+              value={collectionId ?? ""}
+              onChange={(event) => setCollectionId(event.target.value || null)}
+            >
+              <option value="">No collection</option>
+              {collections.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="grid gap-2">
             <Label htmlFor="note-body">Note</Label>
