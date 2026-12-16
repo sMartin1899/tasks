@@ -17,7 +17,7 @@ Update it whenever you add a migration.
 | `title` | `text` | Yes | None | The note's title |
 | `body` | `text` | No | None | The note's text |
 | `created_at` | `timestamptz` | Yes | `now()` | When the note was created |
-| `updated_at` | `timestamptz` | Yes | `now()` | Set automatically on every update |
+| `updated_at` | `timestamptz` | Yes | `now()` | Set automatically when the note is edited or moved |
 | `user_id` | `uuid` | Yes | `auth.uid()` | The owner; references `auth.users.id` |
 | `collection_id` | `uuid` | No | None | The note's collection; references `collections` |
 
@@ -44,8 +44,8 @@ reference it.
 - A note can only be in a collection with the same owner. The foreign key
   enforces this by linking `notes (collection_id, user_id)` to
   `collections (id, user_id)`.
-- Deleting a collection keeps its notes and clears their `collection_id`. This
-  counts as an update, so their `updated_at` changes.
+- Deleting a collection keeps its notes and clears their `collection_id`. Their
+  `updated_at` doesn't change.
 - Deleting a user deletes their notes and collections.
 
 ## Access
@@ -61,8 +61,10 @@ and delete policies.
 ## Functions and triggers
 
 `set_updated_at()` sets `updated_at` to the current time. It runs before every
-update on `notes` (`notes_set_updated_at`) and on `collections`
-(`collections_set_updated_at`).
+update on `collections` (`collections_set_updated_at`), and before every direct
+update on `notes` (`notes_set_updated_at`). It skips updates to `notes` that the
+database makes itself, such as clearing `collection_id` when a collection is
+deleted.
 
 ## Migrations
 
@@ -73,6 +75,7 @@ update on `notes` (`notes_set_updated_at`) and on `collections`
 | `20261216190639_notes_editing.sql` | Adds `updated_at` and `collection_id`, and lets users edit their own notes |
 | `20261216195758_create_collections_table.sql` | Creates `collections` |
 | `20261216200545_link_notes_to_collections.sql` | Links `notes.collection_id` to `collections` |
+| `20261216211517_keep_note_dates_on_collection_delete.sql` | Keeps `notes.updated_at` when a collection is deleted |
 
 ## Not created yet
 
