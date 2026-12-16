@@ -13,6 +13,7 @@ export type Note = {
   created_at: string;
   updated_at: string;
   collection_id: string | null;
+  tag_ids: string[];
 };
 
 export type NoteInput = {
@@ -21,28 +22,24 @@ export type NoteInput = {
   collection_id: string | null;
 };
 
-export type Collection = { id: string; name: string };
+// A collection or a tag.
+export type Named = { id: string; name: string };
 
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
-const COLUMNS = "id, title, body, created_at, updated_at, collection_id";
-const COLLECTION_COLUMNS = "id, name";
+const NOTE_COLUMNS =
+  "id, title, body, created_at, updated_at, collection_id, note_tags(tag_id)";
+const NAMED_COLUMNS = "id, name";
+
+const UNIQUE_VIOLATION = "23505";
+
+const TITLE_REQUIRED = { ok: false, error: "Add a title first." } as const;
+const NAME_REQUIRED = { ok: false, error: "Add a name first." } as const;
 
 function fail(action: string, cause: unknown): { ok: false; error: string } {
   console.error(`Could not ${action}:`, cause);
   return { ok: false, error: `Could not ${action}. Please try again.` };
 }
-
-function clean(input: NoteInput) {
-  return {
-    title: input.title.trim(),
-    body: input.body || null,
-    collection_id: input.collection_id,
-  };
-}
-
-const TITLE_REQUIRED = { ok: false, error: "Add a title first." } as const;
-const NAME_REQUIRED = { ok: false, error: "Add a name first." } as const;
 
 // Returns null when nobody is signed in.
 export async function getCurrentUserId(): Promise<string | null> {
@@ -53,14 +50,32 @@ export async function getCurrentUserId(): Promise<string | null> {
   return data?.claims.sub ?? null;
 }
 
+// Notes
+
+type NoteRow = Omit<Note, "tag_ids"> & { note_tags: { tag_id: string }[] };
+
+function toNote({ note_tags, ...note }: NoteRow): Note {
+  return { ...note, tag_ids: note_tags.map(({ tag_id }) => tag_id) };
+}
+
+function clean(input: NoteInput) {
+  return {
+    title: input.title.trim(),
+    body: input.body || null,
+    collection_id: input.collection_id,
+  };
+}
+
 export async function listNotes(): Promise<Result<Note[]>> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("notes")
-    .select(COLUMNS)
+    .select(NOTE_COLUMNS)
     .order("updated_at", { ascending: false });
 
-  return error ? fail("load your notes", error) : { ok: true, data };
+  return error
+    ? fail("load your notes", error)
+    : { ok: true, data: data.map(toNote) };
 }
 
 export async function createNote(input: NoteInput): Promise<Result<Note>> {
@@ -71,10 +86,12 @@ export async function createNote(input: NoteInput): Promise<Result<Note>> {
   const { data, error } = await supabase
     .from("notes")
     .insert(values)
-    .select(COLUMNS)
+    .select(NOTE_COLUMNS)
     .single();
 
-  return error ? fail("create the note", error) : { ok: true, data };
+  return error
+    ? fail("create the note", error)
+    : { ok: true, data: toNote(data) };
 }
 
 export async function updateNote(
@@ -89,7 +106,7 @@ export async function updateNote(
     .from("notes")
     .update(values)
     .eq("id", id)
-    .select(COLUMNS)
+    .select(NOTE_COLUMNS)
     .maybeSingle();
 
   if (error) return fail("save the note", error);
@@ -99,7 +116,7 @@ export async function updateNote(
       error: "Not saved: this note was deleted, or you are signed out.",
     };
   }
-  return { ok: true, data };
+  return { ok: true, data: toNote(data) };
 }
 
 export async function deleteNote(id: string): Promise<Result<null>> {
@@ -109,48 +126,96 @@ export async function deleteNote(id: string): Promise<Result<null>> {
   return error ? fail("delete the note", error) : { ok: true, data: null };
 }
 
-export async function listCollections(): Promise<Result<Collection[]>> {
+// Makes the note's tags exactly the ones given.
+export async function setNoteTags(
+  noteId: string,
+  tagIds: string[],
+): Promise<Result<null>> {
+  const supabase = await createClient();
+  const { data: links, error } = await supabase
+    .from("note_tags")
+    .select("tag_id")
+    .eq("note_id", noteId);
+
+  if (error) return fail("save the note's tags", error);
+
+  const current: string[] = links.map(({ tag_id }) => tag_id);
+  const removed = current.filter((id) => !tagIds.includes(id));
+  const added = tagIds.filter((id) => !current.includes(id));
+
+  if (removed.length > 0) {
+    const { error } = await supabase
+      .from("note_tags")
+      .delete()
+      .eq("note_id", noteId)
+      .in("tag_id", removed);
+    if (error) return fail("save the note's tags", error);
+  }
+
+  if (added.length > 0) {
+    const { error } = await supabase
+      .from("note_tags")
+      .insert(added.map((tag_id) => ({ note_id: noteId, tag_id })));
+    if (error) return fail("save the note's tags", error);
+  }
+
+  return { ok: true, data: null };
+}
+
+// Collections and tags have the same columns, so they share these functions.
+
+type NamedTable = "collections" | "tags";
+
+const NOUN = { collections: "collection", tags: "tag" } as const;
+
+async function listNamed(table: NamedTable): Promise<Result<Named[]>> {
   const supabase = await createClient();
   const { data, error } = await supabase
-    .from("collections")
-    .select(COLLECTION_COLUMNS)
+    .from(table)
+    .select(NAMED_COLUMNS)
     .order("name");
 
-  return error ? fail("load your collections", error) : { ok: true, data };
+  return error ? fail(`load your ${table}`, error) : { ok: true, data };
 }
 
-export async function createCollection(
+async function createNamed(
+  table: NamedTable,
   name: string,
-): Promise<Result<Collection>> {
+): Promise<Result<Named>> {
   const trimmed = name.trim();
   if (!trimmed) return NAME_REQUIRED;
 
   const supabase = await createClient();
   const { data, error } = await supabase
-    .from("collections")
+    .from(table)
     .insert({ name: trimmed })
-    .select(COLLECTION_COLUMNS)
+    .select(NAMED_COLUMNS)
     .single();
 
-  return error ? fail("create the collection", error) : { ok: true, data };
+  if (error?.code === UNIQUE_VIOLATION) return nameTaken(table);
+  return error
+    ? fail(`create the ${NOUN[table]}`, error)
+    : { ok: true, data };
 }
 
-export async function renameCollection(
+async function renameNamed(
+  table: NamedTable,
   id: string,
   name: string,
-): Promise<Result<Collection>> {
+): Promise<Result<Named>> {
   const trimmed = name.trim();
   if (!trimmed) return NAME_REQUIRED;
 
   const supabase = await createClient();
   const { data, error } = await supabase
-    .from("collections")
+    .from(table)
     .update({ name: trimmed })
     .eq("id", id)
-    .select(COLLECTION_COLUMNS)
+    .select(NAMED_COLUMNS)
     .maybeSingle();
 
-  if (error) return fail("rename the collection", error);
+  if (error?.code === UNIQUE_VIOLATION) return nameTaken(table);
+  if (error) return fail(`rename the ${NOUN[table]}`, error);
   if (!data) {
     return {
       ok: false,
@@ -160,10 +225,59 @@ export async function renameCollection(
   return { ok: true, data };
 }
 
-// The database keeps the collection's notes and clears their collection_id.
-export async function deleteCollection(id: string): Promise<Result<null>> {
+async function deleteNamed(
+  table: NamedTable,
+  id: string,
+): Promise<Result<null>> {
   const supabase = await createClient();
-  const { error } = await supabase.from("collections").delete().eq("id", id);
+  const { error } = await supabase.from(table).delete().eq("id", id);
 
-  return error ? fail("delete the collection", error) : { ok: true, data: null };
+  return error
+    ? fail(`delete the ${NOUN[table]}`, error)
+    : { ok: true, data: null };
+}
+
+function nameTaken(table: NamedTable): { ok: false; error: string } {
+  return {
+    ok: false,
+    error: `You already have a ${NOUN[table]} with that name.`,
+  };
+}
+
+// Collections
+
+export async function listCollections() {
+  return listNamed("collections");
+}
+
+export async function createCollection(name: string) {
+  return createNamed("collections", name);
+}
+
+export async function renameCollection(id: string, name: string) {
+  return renameNamed("collections", id, name);
+}
+
+// The database keeps the collection's notes and clears their collection_id.
+export async function deleteCollection(id: string) {
+  return deleteNamed("collections", id);
+}
+
+// Tags
+
+export async function listTags() {
+  return listNamed("tags");
+}
+
+export async function createTag(name: string) {
+  return createNamed("tags", name);
+}
+
+export async function renameTag(id: string, name: string) {
+  return renameNamed("tags", id, name);
+}
+
+// The database keeps the tag's notes and removes the tag from them.
+export async function deleteTag(id: string) {
+  return deleteNamed("tags", id);
 }

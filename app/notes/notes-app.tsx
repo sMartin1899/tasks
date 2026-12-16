@@ -10,10 +10,17 @@ import {
 } from "react";
 
 import {
-  type Collection,
+  createCollection,
   createNote,
+  createTag,
+  deleteCollection,
   deleteNote,
+  deleteTag,
+  type Named,
   type Note,
+  renameCollection,
+  renameTag,
+  setNoteTags,
   updateNote,
 } from "@/app/lib/db";
 import { Button } from "@/components/ui/button";
@@ -21,7 +28,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
-import { CollectionsBar, type Filter } from "./collections-bar";
+import { type Filter, NameFilter } from "./name-filter";
 import { selectClassName } from "./select-class-name";
 
 const noSubscription = () => () => {};
@@ -40,38 +47,58 @@ function LocalTime({ value }: { value: string }) {
   return <time dateTime={value}>{text}</time>;
 }
 
+function matches(filter: Filter, ids: string[]) {
+  if (filter === "all") return true;
+  return filter === "none" ? ids.length === 0 : ids.includes(filter);
+}
+
+function sameIds(a: string[], b: string[]) {
+  return a.length === b.length && a.every((id) => b.includes(id));
+}
+
+// Adds an item, or replaces the one with the same id, keeping names in order.
+function withItem(items: Named[], saved: Named) {
+  return [...items.filter(({ id }) => id !== saved.id), saved].sort((a, b) =>
+    a.name.localeCompare(b.name),
+  );
+}
+
 export function NotesApp({
   initialNotes,
   initialCollections,
+  initialTags,
 }: {
   initialNotes: Note[];
-  initialCollections: Collection[];
+  initialCollections: Named[];
+  initialTags: Named[];
 }) {
   const [notes, setNotes] = useState(initialNotes);
   const [collections, setCollections] = useState(initialCollections);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [tags, setTags] = useState(initialTags);
+  const [collectionFilter, setCollectionFilter] = useState<Filter>("all");
+  const [tagFilter, setTagFilter] = useState<Filter>("all");
   // A note's id, "new" for an unsaved note, or null when the editor is closed.
   const [openId, setOpenId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [collectionId, setCollectionId] = useState<string | null>(null);
+  const [tagIds, setTagIds] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
   const openNote = notes.find((note) => note.id === openId);
-  const dirty =
-    openId !== null &&
-    (title !== (openNote?.title ?? "") ||
-      body !== (openNote?.body ?? "") ||
-      (openNote !== undefined && collectionId !== openNote.collection_id));
+  const noteChanged =
+    title !== (openNote?.title ?? "") ||
+    body !== (openNote?.body ?? "") ||
+    (openNote !== undefined && collectionId !== openNote.collection_id);
+  const tagsChanged =
+    openNote !== undefined && !sameIds(tagIds, openNote.tag_ids);
+  const dirty = openId !== null && (noteChanged || tagsChanged);
 
-  const filterCollection = collections.find(({ id }) => id === filter);
   const visibleNotes = notes.filter(
     (note) =>
-      filter === "all" ||
-      (filter === "none"
-        ? note.collection_id === null
-        : note.collection_id === filter),
+      matches(collectionFilter, note.collection_id ? [note.collection_id] : []) &&
+      matches(tagFilter, note.tag_ids),
   );
 
   useEffect(() => {
@@ -86,18 +113,21 @@ export function NotesApp({
     setOpenId(id);
     setTitle(note?.title ?? "");
     setBody(note?.body ?? "");
-    // A new note starts in the collection being viewed.
-    setCollectionId(note ? note.collection_id : (filterCollection?.id ?? null));
+    // A new note starts with the collection and tag being viewed.
+    const viewed = (items: Named[], filter: Filter) =>
+      items.filter((item) => item.id === filter).map((item) => item.id);
+    setCollectionId(
+      note
+        ? note.collection_id
+        : (viewed(collections, collectionFilter)[0] ?? null),
+    );
+    setTagIds(note ? note.tag_ids : viewed(tags, tagFilter));
     setError(null);
   }
 
-  function collectionSaved(saved: Collection) {
-    setCollections((current) =>
-      [...current.filter(({ id }) => id !== saved.id), saved].sort((a, b) =>
-        a.name.localeCompare(b.name),
-      ),
-    );
-    setFilter(saved.id);
+  function collectionSaved(saved: Named) {
+    setCollections((current) => withItem(current, saved));
+    setCollectionFilter(saved.id);
   }
 
   function collectionDeleted(deletedId: string) {
@@ -110,7 +140,25 @@ export function NotesApp({
       ),
     );
     setCollectionId((current) => (current === deletedId ? null : current));
-    setFilter("all");
+    setCollectionFilter("all");
+  }
+
+  function tagDeleted(deletedId: string) {
+    const without = (ids: string[]) => ids.filter((id) => id !== deletedId);
+    setTags((current) => current.filter(({ id }) => id !== deletedId));
+    setNotes((current) =>
+      current.map((note) => ({ ...note, tag_ids: without(note.tag_ids) })),
+    );
+    setTagIds(without);
+    setTagFilter("all");
+  }
+
+  function toggleTag(id: string) {
+    setTagIds((current) =>
+      current.includes(id)
+        ? current.filter((tagId) => tagId !== id)
+        : [...current, id],
+    );
   }
 
   function save(event: FormEvent) {
@@ -121,24 +169,42 @@ export function NotesApp({
     const input = { title, body, collection_id: collectionId };
     startTransition(async () => {
       try {
-        const result =
-          openId === "new"
-            ? await createNote(input)
-            : await updateNote(openId, input);
-        if (!result.ok) {
-          setError(result.error);
-          return;
+        // Changing only the tags leaves the note's last edited time alone.
+        let saved = openNote;
+        if (!saved || noteChanged) {
+          const result = saved
+            ? await updateNote(saved.id, input)
+            : await createNote(input);
+          if (!result.ok) {
+            setError(result.error);
+            return;
+          }
+          const note = result.data;
+          saved = note;
+          setNotes((current) => [
+            note,
+            ...current.filter(({ id }) => id !== note.id),
+          ]);
+          setOpenId(note.id);
+          // Show the trimmed title, unless it was edited again while saving.
+          setTitle((current) => (current === title ? note.title : current));
         }
-        const saved = result.data;
-        setNotes((current) => [
-          saved,
-          ...current.filter((note) => note.id !== saved.id),
-        ]);
-        setOpenId(saved.id);
-        // Show the trimmed title, unless it was edited again while saving.
-        setTitle((current) => (current === title ? saved.title : current));
+
+        if (!sameIds(tagIds, saved.tag_ids)) {
+          const { id } = saved;
+          const result = await setNoteTags(id, tagIds);
+          if (!result.ok) {
+            setError(result.error);
+            return;
+          }
+          setNotes((current) =>
+            current.map((note) =>
+              note.id === id ? { ...note, tag_ids: tagIds } : note,
+            ),
+          );
+        }
       } catch {
-        setError("Could not reach the server. Your changes are not saved.");
+        setError("Could not reach the server. Your changes may not be saved.");
       }
     });
   }
@@ -173,12 +239,33 @@ export function NotesApp({
             <Plus /> New
           </Button>
         </div>
-        <CollectionsBar
-          collections={collections}
-          filter={filter}
-          onFilterChange={setFilter}
+        <NameFilter
+          noun="collection"
+          label="Collection"
+          allLabel="All notes"
+          noneLabel="No collection"
+          items={collections}
+          filter={collectionFilter}
+          onFilterChange={setCollectionFilter}
+          onCreate={createCollection}
+          onRename={renameCollection}
+          onDelete={deleteCollection}
           onSaved={collectionSaved}
           onDeleted={collectionDeleted}
+        />
+        <NameFilter
+          noun="tag"
+          label="Tag"
+          allLabel="Any tag"
+          noneLabel="No tags"
+          items={tags}
+          filter={tagFilter}
+          onFilterChange={setTagFilter}
+          onCreate={createTag}
+          onRename={renameTag}
+          onDelete={deleteTag}
+          onSaved={(saved) => setTags((current) => withItem(current, saved))}
+          onDeleted={tagDeleted}
         />
         {visibleNotes.length === 0 ? (
           <p className="text-sm text-muted-foreground">
@@ -204,6 +291,20 @@ export function NotesApp({
                   <span className="block min-h-4 text-xs text-muted-foreground">
                     <LocalTime value={note.updated_at} />
                   </span>
+                  {note.tag_ids.length > 0 && (
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {tags
+                        .filter(({ id }) => note.tag_ids.includes(id))
+                        .map(({ id, name }) => (
+                          <span
+                            key={id}
+                            className="max-w-full truncate rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground"
+                          >
+                            {name}
+                          </span>
+                        ))}
+                    </span>
+                  )}
                 </button>
               </li>
             ))}
@@ -252,6 +353,29 @@ export function NotesApp({
               ))}
             </select>
           </div>
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium leading-none">
+              Tags
+            </legend>
+            {tags.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                You have no tags yet. Create one next to your list of notes.
+              </p>
+            ) : (
+              <div className="flex flex-wrap gap-x-4 gap-y-2">
+                {tags.map(({ id, name }) => (
+                  <label key={id} className="flex items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={tagIds.includes(id)}
+                      onChange={() => toggleTag(id)}
+                    />
+                    {name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
           <div className="grid gap-2">
             <Label htmlFor="note-body">Note</Label>
             <textarea

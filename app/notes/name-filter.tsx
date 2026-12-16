@@ -2,33 +2,43 @@
 
 import { type FormEvent, useState, useTransition } from "react";
 
-import {
-  type Collection,
-  createCollection,
-  deleteCollection,
-  renameCollection,
-  type Result,
-} from "@/app/lib/db";
+import type { Named, Result } from "@/app/lib/db";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
 import { selectClassName } from "./select-class-name";
 
-// "all", "none" (notes without a collection), or a collection's id.
+// "all", "none" (notes without one), or the id of a collection or tag.
 export type Filter = string;
 
-export function CollectionsBar({
-  collections,
+// A menu that filters notes by collection or tag, with buttons to create,
+// rename and delete them.
+export function NameFilter({
+  noun,
+  label,
+  allLabel,
+  noneLabel,
+  items,
   filter,
   onFilterChange,
+  onCreate,
+  onRename,
+  onDelete,
   onSaved,
   onDeleted,
 }: {
-  collections: Collection[];
+  noun: "collection" | "tag";
+  label: string;
+  allLabel: string;
+  noneLabel: string;
+  items: Named[];
   filter: Filter;
   onFilterChange: (filter: Filter) => void;
-  onSaved: (collection: Collection) => void;
+  onCreate: (name: string) => Promise<Result<Named>>;
+  onRename: (id: string, name: string) => Promise<Result<Named>>;
+  onDelete: (id: string) => Promise<Result<null>>;
+  onSaved: (item: Named) => void;
   onDeleted: (id: string) => void;
 }) {
   const [form, setForm] = useState<"new" | "rename" | null>(null);
@@ -36,7 +46,7 @@ export function CollectionsBar({
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
-  const selected = collections.find(({ id }) => id === filter);
+  const selected = items.find(({ id }) => id === filter);
 
   function openForm(next: "new" | "rename" | null) {
     setForm(next);
@@ -65,26 +75,26 @@ export function CollectionsBar({
     event.preventDefault();
     if (pending) return;
     if (form === "rename" && selected) {
-      run(() => renameCollection(selected.id, name), onSaved);
+      run(() => onRename(selected.id, name), onSaved);
     } else {
-      run(() => createCollection(name), onSaved);
+      run(() => onCreate(name), onSaved);
     }
   }
 
-  function remove(collection: Collection) {
-    const message = `Delete the collection "${collection.name}"? Its notes are kept.`;
+  function remove(item: Named) {
+    const message = `Delete the ${noun} "${item.name}"? Its notes are kept.`;
     if (!window.confirm(message)) return;
     run(
-      () => deleteCollection(collection.id),
-      () => onDeleted(collection.id),
+      () => onDelete(item.id),
+      () => onDeleted(item.id),
     );
   }
 
   return (
     <div className="mb-4 grid gap-2">
-      <Label htmlFor="collection-filter">Collection</Label>
+      <Label htmlFor={`${noun}-filter`}>{label}</Label>
       <select
-        id="collection-filter"
+        id={`${noun}-filter`}
         className={selectClassName}
         value={filter}
         disabled={pending}
@@ -93,9 +103,9 @@ export function CollectionsBar({
           onFilterChange(event.target.value);
         }}
       >
-        <option value="all">All notes</option>
-        <option value="none">No collection</option>
-        {collections.map(({ id, name }) => (
+        <option value="all">{allLabel}</option>
+        <option value="none">{noneLabel}</option>
+        {items.map(({ id, name }) => (
           <option key={id} value={id}>
             {name}
           </option>
@@ -107,8 +117,8 @@ export function CollectionsBar({
           <Input
             required
             autoFocus
-            aria-label="Collection name"
-            placeholder="Collection name"
+            aria-label={`${label} name`}
+            placeholder={`${label} name`}
             value={name}
             onChange={(event) => setName(event.target.value)}
           />
@@ -135,7 +145,7 @@ export function CollectionsBar({
             disabled={pending}
             onClick={() => openForm("new")}
           >
-            New collection
+            New {noun}
           </Button>
           {selected && (
             <>
