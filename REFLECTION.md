@@ -38,3 +38,42 @@ findings (the "All notes" button label and a repeated check).
 - **Tested** on a temporary local database: the check failed before the fix and
   passes after it. Editing a note, or moving it in or out of a collection by hand,
   still changes `updated_at`.
+
+## PR #2: Add tags to the notes page
+
+**Command:** `/code-refactoring:refactor-clean`, the same third-party command as
+for PR #1.
+**Run on:** the diff of PR #2 (`master...tags`), before merging.
+
+### Finding
+
+Editing only a note's text could remove a tag added on another device. For
+example, with a note open on a laptop, I add the tag "Urgent" to it on my phone.
+When I then fix a typo on the laptop and save, "Urgent" disappears, with no
+warning.
+
+Where: `app/notes/notes-app.tsx`, line 193, in commit `521db14`.
+
+### My notes
+
+I had not thought of this problem before the review, but I can see how important
+it might be.
+
+### Why it matters
+
+- The app is meant to work from any device, so having the same note open in two
+  places is normal use.
+- Nothing shows that the tag was removed, so it could go unnoticed.
+- Testing on one device would not have found it.
+
+### Change made
+
+- **Cause:** the editor sent its whole list of tags on every save, even when that
+  list was out of date.
+- **Fix:** it now sends only the tags that were added or removed in that editor.
+  After saving, it shows tags added on other devices too.
+- **Also fixed:** saving used to remove old tags before adding new ones, so an
+  error halfway could leave a note with tags missing. It now adds first.
+- **Tested** with a simulation on a temporary local database: the old way of saving
+  lost the tag, and the new way keeps it. Not yet tested with two real devices.
+- **Still the case:** for a note's title, text and collection, the last save wins.

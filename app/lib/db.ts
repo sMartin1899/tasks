@@ -126,22 +126,23 @@ export async function deleteNote(id: string): Promise<Result<null>> {
   return error ? fail("delete the note", error) : { ok: true, data: null };
 }
 
-// Makes the note's tags exactly the ones given.
-export async function setNoteTags(
+// Adds and removes only the tags given, so changes made on another device are
+// kept. Returns all the note's tags afterwards.
+export async function changeNoteTags(
   noteId: string,
-  tagIds: string[],
-): Promise<Result<null>> {
+  added: string[],
+  removed: string[],
+): Promise<Result<string[]>> {
   const supabase = await createClient();
-  const { data: links, error } = await supabase
-    .from("note_tags")
-    .select("tag_id")
-    .eq("note_id", noteId);
 
-  if (error) return fail("save the note's tags", error);
-
-  const current: string[] = links.map(({ tag_id }) => tag_id);
-  const removed = current.filter((id) => !tagIds.includes(id));
-  const added = tagIds.filter((id) => !current.includes(id));
+  // Add first: if a step fails, the note never ends up with tags missing.
+  if (added.length > 0) {
+    const { error } = await supabase.from("note_tags").upsert(
+      added.map((tag_id) => ({ note_id: noteId, tag_id })),
+      { onConflict: "note_id,tag_id", ignoreDuplicates: true },
+    );
+    if (error) return fail("save the note's tags", error);
+  }
 
   if (removed.length > 0) {
     const { error } = await supabase
@@ -152,14 +153,14 @@ export async function setNoteTags(
     if (error) return fail("save the note's tags", error);
   }
 
-  if (added.length > 0) {
-    const { error } = await supabase
-      .from("note_tags")
-      .insert(added.map((tag_id) => ({ note_id: noteId, tag_id })));
-    if (error) return fail("save the note's tags", error);
-  }
+  const { data, error } = await supabase
+    .from("note_tags")
+    .select("tag_id")
+    .eq("note_id", noteId);
 
-  return { ok: true, data: null };
+  return error
+    ? fail("load the note's tags", error)
+    : { ok: true, data: data.map(({ tag_id }) => tag_id) };
 }
 
 // Collections and tags have the same columns, so they share these functions.

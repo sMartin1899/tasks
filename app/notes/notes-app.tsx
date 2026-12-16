@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import {
+  changeNoteTags,
   createCollection,
   createNote,
   createTag,
@@ -20,7 +21,6 @@ import {
   type Note,
   renameCollection,
   renameTag,
-  setNoteTags,
   updateNote,
 } from "@/app/lib/db";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,7 @@ import { cn } from "@/lib/utils";
 
 import { type Filter, NameFilter } from "./name-filter";
 import { selectClassName } from "./select-class-name";
+import { applyTagChanges } from "./tag-changes";
 
 const noSubscription = () => () => {};
 
@@ -167,6 +168,9 @@ export function NotesApp({
     setError(null);
 
     const input = { title, body, collection_id: collectionId };
+    const tagsBefore = openNote?.tag_ids ?? [];
+    const added = tagIds.filter((id) => !tagsBefore.includes(id));
+    const removed = tagsBefore.filter((id) => !tagIds.includes(id));
     startTransition(async () => {
       try {
         // Changing only the tags leaves the note's last edited time alone.
@@ -188,20 +192,26 @@ export function NotesApp({
           setOpenId(note.id);
           // Show the trimmed title, unless it was edited again while saving.
           setTitle((current) => (current === title ? note.title : current));
+          // The saved note may have tags that were changed on another device.
+          setTagIds((current) =>
+            applyTagChanges(note.tag_ids, tagsBefore, current),
+          );
         }
 
-        if (!sameIds(tagIds, saved.tag_ids)) {
-          const { id } = saved;
-          const result = await setNoteTags(id, tagIds);
+        if (added.length > 0 || removed.length > 0) {
+          const { id, tag_ids: latest } = saved;
+          const result = await changeNoteTags(id, added, removed);
           if (!result.ok) {
             setError(result.error);
             return;
           }
+          const sent = applyTagChanges(latest, tagsBefore, tagIds);
           setNotes((current) =>
             current.map((note) =>
-              note.id === id ? { ...note, tag_ids: tagIds } : note,
+              note.id === id ? { ...note, tag_ids: result.data } : note,
             ),
           );
+          setTagIds((current) => applyTagChanges(result.data, sent, current));
         }
       } catch {
         setError("Could not reach the server. Your changes may not be saved.");
