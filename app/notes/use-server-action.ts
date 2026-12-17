@@ -21,7 +21,11 @@ export function useServerAction() {
         }
         onSuccess(result.data);
       } catch {
-        setError("Could not reach the server. Nothing was changed.");
+        // The server may have made the change before the connection dropped,
+        // so retrying straight away could do it twice.
+        setError(
+          "Could not reach the server, so this may not have been saved. Refresh the page to check before trying again.",
+        );
       }
     });
   }
