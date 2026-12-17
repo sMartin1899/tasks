@@ -1,25 +1,16 @@
 "use client";
 
 import { ArrowLeft, Plus } from "lucide-react";
-import {
-  type FormEvent,
-  useEffect,
-  useState,
-  useSyncExternalStore,
-  useTransition,
-} from "react";
+import { type FormEvent, useEffect, useState, useTransition } from "react";
 
 import {
   changeNoteTags,
-  createCollection,
   createNote,
   createTag,
-  deleteCollection,
   deleteNote,
   deleteTag,
   type Named,
   type Note,
-  renameCollection,
   renameTag,
   updateNote,
 } from "@/app/lib/db";
@@ -29,24 +20,13 @@ import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 
 import { type Filter, NameFilter } from "./name-filter";
+import { groupOf, NotesSidebar, UNCOLLECTED } from "./notes-sidebar";
 import { selectClassName } from "./select-class-name";
 import { applyTagChanges } from "./tag-changes";
 
-const noSubscription = () => () => {};
-
-// Rendered only in the browser, so it uses the reader's own time zone.
-function LocalTime({ value }: { value: string }) {
-  const text = useSyncExternalStore(
-    noSubscription,
-    () =>
-      new Date(value).toLocaleString(undefined, {
-        dateStyle: "medium",
-        timeStyle: "short",
-      }),
-    () => "",
-  );
-  return <time dateTime={value}>{text}</time>;
-}
+const withId = (ids: string[], id: string) =>
+  ids.includes(id) ? ids : [...ids, id];
+const withoutId = (ids: string[], id: string) => ids.filter((x) => x !== id);
 
 function matches(filter: Filter, ids: string[]) {
   if (filter === "all") return true;
@@ -76,8 +56,10 @@ export function NotesApp({
   const [notes, setNotes] = useState(initialNotes);
   const [collections, setCollections] = useState(initialCollections);
   const [tags, setTags] = useState(initialTags);
-  const [collectionFilter, setCollectionFilter] = useState<Filter>("all");
   const [tagFilter, setTagFilter] = useState<Filter>("all");
+  // Groups open in the sidebar, and the collection last opened there.
+  const [expanded, setExpanded] = useState<string[]>([UNCOLLECTED]);
+  const [viewedCollection, setViewedCollection] = useState<string | null>(null);
   // A note's id, "new" for an unsaved note, or null when the editor is closed.
   const [openId, setOpenId] = useState<string | null>(null);
   const [title, setTitle] = useState("");
@@ -96,11 +78,7 @@ export function NotesApp({
     openNote !== undefined && !sameIds(tagIds, openNote.tag_ids);
   const dirty = openId !== null && (noteChanged || tagsChanged);
 
-  const visibleNotes = notes.filter(
-    (note) =>
-      matches(collectionFilter, note.collection_id ? [note.collection_id] : []) &&
-      matches(tagFilter, note.tag_ids),
-  );
+  const visibleNotes = notes.filter((note) => matches(tagFilter, note.tag_ids));
 
   useEffect(() => {
     if (!dirty) return;
@@ -120,15 +98,26 @@ export function NotesApp({
     setCollectionId(
       note
         ? note.collection_id
-        : (viewed(collections, collectionFilter)[0] ?? null),
+        : (viewed(collections, viewedCollection ?? "")[0] ?? null),
     );
     setTagIds(note ? note.tag_ids : viewed(tags, tagFilter));
     setError(null);
   }
 
+  function toggleGroup(groupId: string) {
+    if (expanded.includes(groupId)) {
+      setExpanded(withoutId(expanded, groupId));
+      if (viewedCollection === groupId) setViewedCollection(null);
+    } else {
+      setExpanded(withId(expanded, groupId));
+      setViewedCollection(groupId === UNCOLLECTED ? null : groupId);
+    }
+  }
+
   function collectionSaved(saved: Named) {
     setCollections((current) => withItem(current, saved));
-    setCollectionFilter(saved.id);
+    setExpanded((current) => withId(current, saved.id));
+    setViewedCollection(saved.id);
   }
 
   function collectionDeleted(deletedId: string) {
@@ -141,7 +130,8 @@ export function NotesApp({
       ),
     );
     setCollectionId((current) => (current === deletedId ? null : current));
-    setCollectionFilter("all");
+    setExpanded((current) => withoutId(current, deletedId));
+    setViewedCollection((current) => (current === deletedId ? null : current));
   }
 
   function tagDeleted(deletedId: string) {
@@ -190,6 +180,8 @@ export function NotesApp({
             ...current.filter(({ id }) => id !== note.id),
           ]);
           setOpenId(note.id);
+          // Keep the saved note visible in the sidebar.
+          setExpanded((current) => withId(current, groupOf(note)));
           // Show the trimmed title, unless it was edited again while saving.
           setTitle((current) => (current === title ? note.title : current));
           // The saved note may have tags that were changed on another device.
@@ -241,7 +233,7 @@ export function NotesApp({
   }
 
   return (
-    <div className="grid gap-8 md:grid-cols-[16rem_minmax(0,1fr)]">
+    <div className="grid gap-8 md:grid-cols-[18rem_minmax(0,1fr)]">
       <section className={cn(openId !== null && "hidden md:block")}>
         <div className="mb-4 flex items-center justify-between">
           <h1 className="text-2xl font-bold">Your notes</h1>
@@ -249,20 +241,6 @@ export function NotesApp({
             <Plus /> New
           </Button>
         </div>
-        <NameFilter
-          noun="collection"
-          label="Collection"
-          allLabel="All notes"
-          noneLabel="No collection"
-          items={collections}
-          filter={collectionFilter}
-          onFilterChange={setCollectionFilter}
-          onCreate={createCollection}
-          onRename={renameCollection}
-          onDelete={deleteCollection}
-          onSaved={collectionSaved}
-          onDeleted={collectionDeleted}
-        />
         <NameFilter
           noun="tag"
           label="Tag"
@@ -277,49 +255,23 @@ export function NotesApp({
           onSaved={(saved) => setTags((current) => withItem(current, saved))}
           onDeleted={tagDeleted}
         />
-        {visibleNotes.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
-            {notes.length === 0 ? "You have no notes yet." : "No notes here."}
+        {notes.length === 0 && (
+          <p className="mb-2 text-sm text-muted-foreground">
+            You have no notes yet.
           </p>
-        ) : (
-          <ul className="flex flex-col gap-1">
-            {visibleNotes.map((note) => (
-              <li key={note.id}>
-                <button
-                  type="button"
-                  disabled={pending}
-                  aria-current={note.id === openId ? "true" : undefined}
-                  onClick={() => note.id !== openId && show(note.id, note)}
-                  className={cn(
-                    "w-full rounded-md px-3 py-2 text-left hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring",
-                    note.id === openId && "bg-accent",
-                  )}
-                >
-                  <span className="block truncate text-sm font-medium">
-                    {note.title}
-                  </span>
-                  <span className="block min-h-4 text-xs text-muted-foreground">
-                    <LocalTime value={note.updated_at} />
-                  </span>
-                  {note.tag_ids.length > 0 && (
-                    <span className="mt-1 flex flex-wrap gap-1">
-                      {tags
-                        .filter(({ id }) => note.tag_ids.includes(id))
-                        .map(({ id, name }) => (
-                          <span
-                            key={id}
-                            className="max-w-full truncate rounded bg-secondary px-1.5 py-0.5 text-xs text-secondary-foreground"
-                          >
-                            {name}
-                          </span>
-                        ))}
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
         )}
+        <NotesSidebar
+          notes={visibleNotes}
+          collections={collections}
+          tags={tags}
+          openId={openId}
+          expanded={expanded}
+          disabled={pending}
+          onToggle={toggleGroup}
+          onOpen={(note) => show(note.id, note)}
+          onCollectionSaved={collectionSaved}
+          onCollectionDeleted={collectionDeleted}
+        />
       </section>
 
       {openId === null ? (
@@ -336,7 +288,7 @@ export function NotesApp({
             disabled={pending}
             onClick={() => show(null)}
           >
-            <ArrowLeft /> All notes
+            <ArrowLeft /> Back to notes
           </Button>
           <div className="grid gap-2">
             <Label htmlFor="note-title">Title</Label>

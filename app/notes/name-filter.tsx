@@ -1,19 +1,20 @@
 "use client";
 
-import { type FormEvent, useState, useTransition } from "react";
+import { useState } from "react";
 
 import type { Named, Result } from "@/app/lib/db";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+import { NameForm } from "./name-form";
 import { selectClassName } from "./select-class-name";
+import { useServerAction } from "./use-server-action";
 
-// "all", "none" (notes without one), or the id of a collection or tag.
+// "all", "none" (notes without one), or the id of a tag.
 export type Filter = string;
 
-// A menu that filters notes by collection or tag, with buttons to create,
-// rename and delete them.
+// A menu that filters notes by tag, with buttons to create, rename and delete
+// tags.
 export function NameFilter({
   noun,
   label,
@@ -28,7 +29,7 @@ export function NameFilter({
   onSaved,
   onDeleted,
 }: {
-  noun: "collection" | "tag";
+  noun: string;
   label: string;
   allLabel: string;
   noneLabel: string;
@@ -42,43 +43,18 @@ export function NameFilter({
   onDeleted: (id: string) => void;
 }) {
   const [form, setForm] = useState<"new" | "rename" | null>(null);
-  const [name, setName] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [pending, startTransition] = useTransition();
+  const { pending, error, setError, run } = useServerAction();
 
   const selected = items.find(({ id }) => id === filter);
 
   function openForm(next: "new" | "rename" | null) {
     setForm(next);
-    setName(next === "rename" && selected ? selected.name : "");
     setError(null);
   }
 
-  function run<T>(call: () => Promise<Result<T>>, onSuccess: (data: T) => void) {
-    setError(null);
-    startTransition(async () => {
-      try {
-        const result = await call();
-        if (!result.ok) {
-          setError(result.error);
-          return;
-        }
-        setForm(null);
-        onSuccess(result.data);
-      } catch {
-        setError("Could not reach the server. Nothing was changed.");
-      }
-    });
-  }
-
-  function save(event: FormEvent) {
-    event.preventDefault();
-    if (pending) return;
-    if (form === "rename" && selected) {
-      run(() => onRename(selected.id, name), onSaved);
-    } else {
-      run(() => onCreate(name), onSaved);
-    }
+  function saved(item: Named) {
+    setForm(null);
+    onSaved(item);
   }
 
   function remove(item: Named) {
@@ -112,31 +88,23 @@ export function NameFilter({
         ))}
       </select>
 
-      {form ? (
-        <form onSubmit={save} className="grid gap-2">
-          <Input
-            required
-            autoFocus
-            aria-label={`${label} name`}
-            placeholder={`${label} name`}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-          />
-          <div className="flex gap-2">
-            <Button type="submit" size="sm" disabled={pending}>
-              {form === "new" ? "Create" : "Rename"}
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              disabled={pending}
-              onClick={() => openForm(null)}
-            >
-              Cancel
-            </Button>
-          </div>
-        </form>
+      {form === "rename" && selected ? (
+        <NameForm
+          label={`${label} name`}
+          submitLabel="Rename"
+          initialName={selected.name}
+          pending={pending}
+          onSubmit={(name) => run(() => onRename(selected.id, name), saved)}
+          onCancel={() => openForm(null)}
+        />
+      ) : form === "new" ? (
+        <NameForm
+          label={`${label} name`}
+          submitLabel="Create"
+          pending={pending}
+          onSubmit={(name) => run(() => onCreate(name), saved)}
+          onCancel={() => openForm(null)}
+        />
       ) : (
         <div className="flex flex-wrap gap-1">
           <Button
