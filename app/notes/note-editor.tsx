@@ -5,6 +5,7 @@ import { type FormEvent, useEffect, useState, useTransition } from "react";
 
 import {
   changeNoteTags,
+  type Collection,
   createNote,
   deleteNote,
   type Named,
@@ -43,7 +44,7 @@ export function NoteEditor({
   note: Note | undefined;
   startCollectionId: string | null;
   startTagIds: string[];
-  collections: Named[];
+  collections: Collection[];
   tags: Named[];
   onSaved: (note: Note) => void;
   onTagsSaved: (noteId: string, tagIds: string[]) => void;
@@ -65,6 +66,9 @@ export function NoteEditor({
     ? collectionId
     : null;
   const draftTagIds = tagIds.filter((id) => tags.some((tag) => tag.id === id));
+  const sharedCollection = collections.find(
+    ({ id, share_token }) => id === draftCollectionId && share_token,
+  );
 
   const noteChanged =
     title !== (note?.title ?? "") ||
@@ -191,14 +195,20 @@ export function NoteEditor({
           className={selectClassName}
           value={draftCollectionId ?? ""}
           onChange={(event) => setCollectionId(event.target.value || null)}
+          aria-describedby={sharedCollection ? "note-shared" : undefined}
         >
           <option value="">No collection</option>
-          {collections.map(({ id, name }) => (
+          {collections.map(({ id, name, share_token }) => (
             <option key={id} value={id}>
-              {name}
+              {share_token ? `${name} (shared)` : name}
             </option>
           ))}
         </select>
+        {sharedCollection && (
+          <p id="note-shared" className="text-xs text-muted-foreground">
+            This collection is shared: anyone with its link can read this note.
+          </p>
+        )}
       </div>
       <fieldset>
         <legend className="mb-2 text-sm font-medium leading-none">Tags</legend>

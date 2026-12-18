@@ -4,6 +4,8 @@
 // and can be called from both server and client components.
 // Row level security limits each one to the signed-in user's own data.
 
+import { randomBytes } from "node:crypto";
+
 import { createClient } from "@/lib/supabase/server";
 
 export type Note = {
@@ -25,11 +27,20 @@ export type NoteInput = {
 // A collection or a tag.
 export type Named = { id: string; name: string };
 
+// share_token is set while the collection is shared with a link.
+export type Collection = Named & { share_token: string | null };
+
+// What anyone with a collection's link can see.
+export type SharedCollection = {
+  name: string;
+  notes: Pick<Note, "id" | "title" | "body" | "created_at" | "updated_at">[];
+};
+
 export type Result<T> = { ok: true; data: T } | { ok: false; error: string };
 
 const NOTE_COLUMNS =
   "id, title, body, created_at, updated_at, collection_id, note_tags(tag_id)";
-const NAMED_COLUMNS = "id, name";
+const COLLECTION_COLUMNS = "id, name, share_token";
 
 const UNIQUE_VIOLATION = "23505";
 
@@ -163,26 +174,32 @@ export async function changeNoteTags(
     : { ok: true, data: data.map(({ tag_id }) => tag_id) };
 }
 
-// Collections and tags have the same columns, so they share these functions.
+// Collections and tags both have names, so they share these functions.
 
 type NamedTable = "collections" | "tags";
+type RowOf = { collections: Collection; tags: Named };
 
 const NOUN = { collections: "collection", tags: "tag" } as const;
+const COLUMNS = { collections: COLLECTION_COLUMNS, tags: "id, name" } as const;
 
-async function listNamed(table: NamedTable): Promise<Result<Named[]>> {
+async function listNamed<T extends NamedTable>(
+  table: T,
+): Promise<Result<RowOf[T][]>> {
   const supabase = await createClient();
   const { data, error } = await supabase
     .from(table)
-    .select(NAMED_COLUMNS)
+    .select(COLUMNS[table])
     .order("name");
 
-  return error ? fail(`load your ${table}`, error) : { ok: true, data };
+  return error
+    ? fail(`load your ${table}`, error)
+    : { ok: true, data: data as unknown as RowOf[T][] };
 }
 
-async function createNamed(
-  table: NamedTable,
+async function createNamed<T extends NamedTable>(
+  table: T,
   name: string,
-): Promise<Result<Named>> {
+): Promise<Result<RowOf[T]>> {
   const trimmed = name.trim();
   if (!trimmed) return NAME_REQUIRED;
 
@@ -190,20 +207,20 @@ async function createNamed(
   const { data, error } = await supabase
     .from(table)
     .insert({ name: trimmed })
-    .select(NAMED_COLUMNS)
+    .select(COLUMNS[table])
     .single();
 
   if (error?.code === UNIQUE_VIOLATION) return nameTaken(table);
   return error
     ? fail(`create the ${NOUN[table]}`, error)
-    : { ok: true, data };
+    : { ok: true, data: data as unknown as RowOf[T] };
 }
 
-async function renameNamed(
-  table: NamedTable,
+async function renameNamed<T extends NamedTable>(
+  table: T,
   id: string,
   name: string,
-): Promise<Result<Named>> {
+): Promise<Result<RowOf[T]>> {
   const trimmed = name.trim();
   if (!trimmed) return NAME_REQUIRED;
 
@@ -212,7 +229,7 @@ async function renameNamed(
     .from(table)
     .update({ name: trimmed })
     .eq("id", id)
-    .select(NAMED_COLUMNS)
+    .select(COLUMNS[table])
     .maybeSingle();
 
   if (error?.code === UNIQUE_VIOLATION) return nameTaken(table);
@@ -223,7 +240,7 @@ async function renameNamed(
       error: "Not renamed: it was deleted, or you are signed out.",
     };
   }
-  return { ok: true, data };
+  return { ok: true, data: data as unknown as RowOf[T] };
 }
 
 async function deleteNamed(
@@ -262,6 +279,86 @@ export async function renameCollection(id: string, name: string) {
 // The database keeps the collection's notes and clears their collection_id.
 export async function deleteCollection(id: string) {
   return deleteNamed("collections", id);
+}
+
+const COLLECTION_GONE = {
+  ok: false,
+  error: "Not changed: this collection was deleted, or you are signed out.",
+} as const;
+
+// One collection, for checking its sharing link is still current.
+export async function getCollection(id: string): Promise<Result<Collection>> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("collections")
+    .select(COLLECTION_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) return fail("check the collection", error);
+  return data ? { ok: true, data } : COLLECTION_GONE;
+}
+
+// Gives the collection a read-only link. If it is already shared, for example
+// from another device, keeps that link so links already sent keep working.
+export async function shareCollection(id: string): Promise<Result<Collection>> {
+  const supabase = await createClient();
+  // 32 random bytes: 43 characters, far too many to guess.
+  const token = randomBytes(32).toString("base64url");
+
+  const { data, error } = await supabase
+    .from("collections")
+    .update({ share_token: token })
+    .eq("id", id)
+    .is("share_token", null)
+    .select(COLLECTION_COLUMNS)
+    .maybeSingle();
+  if (error) return fail("share the collection", error);
+  if (data) return { ok: true, data };
+
+  // Nothing changed: it was already shared, or it is gone.
+  const existing = await supabase
+    .from("collections")
+    .select(COLLECTION_COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+  if (existing.error) return fail("share the collection", existing.error);
+  return existing.data ? { ok: true, data: existing.data } : COLLECTION_GONE;
+}
+
+// Turns the link off. Opening it afterwards shows "not found".
+export async function stopSharingCollection(
+  id: string,
+): Promise<Result<Collection>> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("collections")
+    .update({ share_token: null })
+    .eq("id", id)
+    .select(COLLECTION_COLUMNS)
+    .maybeSingle();
+
+  if (error) return fail("stop sharing the collection", error);
+  return data ? { ok: true, data } : COLLECTION_GONE;
+}
+
+// For the public link page: works without signing in. Returns null for a
+// link that is wrong or turned off. The database function only ever returns
+// the one collection whose token matches.
+export async function getSharedCollection(
+  token: string,
+): Promise<Result<SharedCollection | null>> {
+  // Every real token is 43 characters of letters, digits, "-" and "_".
+  if (!/^[A-Za-z0-9_-]{32,64}$/.test(token)) return { ok: true, data: null };
+
+  const supabase = await createClient();
+  const { data, error } = await supabase.rpc("get_shared_collection", {
+    token,
+  });
+
+  return error
+    ? fail("load the shared collection", error)
+    : { ok: true, data: (data as SharedCollection | null) ?? null };
 }
 
 // Tags

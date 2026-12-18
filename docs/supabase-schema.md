@@ -32,9 +32,11 @@ Indexes: `user_id`, `collection_id`.
 | `created_at` | `timestamptz` | Yes | `now()` | When the collection was created |
 | `updated_at` | `timestamptz` | Yes | `now()` | Set automatically on every update |
 | `user_id` | `uuid` | Yes | `auth.uid()` | The owner; references `auth.users.id` |
+| `share_token` | `text` | No | None | Set while the collection is shared with a link; see Access |
 
-Indexes: `user_id`. The pair (`id`, `user_id`) is unique, so that `notes` can
-reference it.
+Indexes: `user_id`; `share_token`, which is unique. The pair (`id`, `user_id`) is
+unique, so that `notes` can reference it. A `share_token` must be at least 32
+characters long; the app makes 43-character random ones.
 
 ### `tags`
 
@@ -93,7 +95,26 @@ and delete policies.
 | Signed-in user (`authenticated`) | Read, create, update and delete their own |
 | Signed-out visitor (`anon`) | No access |
 
+### Sharing links
+
+A collection with a `share_token` can be read by anyone who has its link,
+`/shared/<share_token>`, without signing in. They can't change anything.
+
+Signed-out visitors still have no policy on any table. A policy such as "anyone
+can read collections that have a token" would let a visitor ask for *every*
+shared collection, and its token, without having any link. Instead they can only
+call `get_shared_collection(token)`, below, which needs the exact token.
+
+Setting `share_token` to null turns the link off. Deleting the collection does
+too.
 ## Functions and triggers
+
+`get_shared_collection(token text) returns jsonb` returns the one collection whose
+`share_token` matches, as `{ name, notes: [{ id, title, body, created_at,
+updated_at }] }`, newest edit first. It returns null for an unknown token. It
+never returns user ids, tags, collection ids or tokens. It runs with its owner's
+rights (`security definer`) so it can read past row level security, with an empty
+`search_path`. Only `anon` and `authenticated` may call it.
 
 `set_updated_at()` sets `updated_at` to the current time. It runs before every
 update on `collections`, `tags` and `note_tags`, and before every direct update on
@@ -113,3 +134,4 @@ its table, such as `notes_set_updated_at`.
 | `20261216211517_keep_note_dates_on_collection_delete.sql` | Keeps `notes.updated_at` when a collection is deleted |
 | `20261216212010_create_tags_table.sql` | Creates `tags` |
 | `20261216212242_create_note_tags_table.sql` | Creates `note_tags`, which links notes to tags |
+| `20261218031347_share_collections_by_link.sql` | Adds `collections.share_token` and `get_shared_collection()` for read-only sharing links |

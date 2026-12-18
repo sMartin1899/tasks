@@ -6,6 +6,7 @@ import { useState } from "react";
 import {
   createTag,
   deleteTag,
+  type Collection,
   type Named,
   type Note,
   renameTag,
@@ -33,7 +34,7 @@ function matches(filter: Filter, ids: string[]) {
 }
 
 // Adds an item, or replaces the one with the same id, keeping names in order.
-function withItem(items: Named[], saved: Named) {
+function withItem<T extends Named>(items: T[], saved: T) {
   return [...items.filter(({ id }) => id !== saved.id), saved].sort((a, b) =>
     a.name.localeCompare(b.name),
   );
@@ -47,7 +48,7 @@ export function NotesApp({
   initialTags,
 }: {
   initialNotes: Note[];
-  initialCollections: Named[];
+  initialCollections: Collection[];
   initialTags: Named[];
 }) {
   const [notes, setNotes] = useState(initialNotes);
@@ -134,7 +135,7 @@ export function NotesApp({
     setStatus(CLOSED);
   }
 
-  function collectionSaved(saved: Named) {
+  function collectionSaved(saved: Collection) {
     setCollections((current) => withItem(current, saved));
     setExpanded((current) => withId(current, saved.id));
     setViewedCollection(saved.id);

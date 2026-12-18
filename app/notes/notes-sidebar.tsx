@@ -1,9 +1,10 @@
 "use client";
 
-import { ChevronRight, Plus } from "lucide-react";
+import { ChevronRight, Link2, Plus } from "lucide-react";
 import { useState } from "react";
 
 import {
+  type Collection,
   createCollection,
   deleteCollection,
   type Named,
@@ -13,6 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
+import { CollectionSharing } from "./collection-sharing";
 import { LocalTime } from "./local-time";
 import { NameForm } from "./name-form";
 import { useServerAction } from "./use-server-action";
@@ -59,7 +61,7 @@ export function NotesSidebar({
   // The notes that match the search and tag filter, and all notes.
   notes: Note[];
   allNotes: Note[];
-  collections: Named[];
+  collections: Collection[];
   tags: Named[];
   openId: string | null;
   expanded: string[];
@@ -70,7 +72,7 @@ export function NotesSidebar({
   onToggle: (groupId: string) => void;
   onOpen: (note: Note) => void;
   onNewNote: (collectionId: string) => void;
-  onCollectionSaved: (collection: Named) => void;
+  onCollectionSaved: (collection: Collection) => void;
   onCollectionDeleted: (id: string) => void;
 }) {
   // "new", or the id of the collection being renamed.
@@ -90,9 +92,14 @@ export function NotesSidebar({
   const visibleByGroup = byGroup(notes);
   const allByGroup = byGroup(allNotes);
 
-  const groups: (Named & { isCollection: boolean })[] = [
+  const groups: (Collection & { isCollection: boolean })[] = [
     ...collections.map((collection) => ({ ...collection, isCollection: true })),
-    { id: UNCOLLECTED, name: "Uncollected", isCollection: false },
+    {
+      id: UNCOLLECTED,
+      name: "Uncollected",
+      share_token: null,
+      isCollection: false,
+    },
   ].filter(
     (group) =>
       !filtering ||
@@ -106,14 +113,16 @@ export function NotesSidebar({
     setError(null);
   }
 
-  function saved(collection: Named) {
+  function saved(collection: Collection) {
     if (form === "new" && filtering) setCreated(collection.id);
     setForm(null);
     onCollectionSaved(collection);
   }
 
-  function remove(collection: Named) {
-    const message = `Delete the collection "${collection.name}"? Its notes are kept.`;
+  function remove(collection: Collection) {
+    const message =
+      `Delete the collection "${collection.name}"? Its notes are kept.` +
+      (collection.share_token ? " Its sharing link will stop working." : "");
     if (!window.confirm(message)) return;
     run(
       () => deleteCollection(collection.id),
@@ -186,6 +195,15 @@ export function NotesSidebar({
                   )}
                 />
                 <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                {group.share_token && (
+                  <Link2
+                    role="img"
+                    aria-label="Shared with a link"
+                    className="size-4 shrink-0 text-muted-foreground"
+                  >
+                    <title>Shared with a link</title>
+                  </Link2>
+                )}
                 <span className="text-xs text-muted-foreground">
                   {groupNotes.length}
                 </span>
@@ -228,6 +246,13 @@ export function NotesSidebar({
                         </Button>
                       </div>
                     ))}
+                  {group.isCollection && form !== group.id && (
+                    <CollectionSharing
+                      collection={group}
+                      disabled={busy}
+                      onSaved={onCollectionSaved}
+                    />
+                  )}
 
                   {groupNotes.length === 0 ? (
                     <EmptyGroup
