@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { type Filter, NameFilter } from "./name-filter";
 import { type EditorStatus, NoteEditor } from "./note-editor";
 import { groupOf, NotesSidebar, UNCOLLECTED } from "./notes-sidebar";
+import { matchesSearch, SearchField } from "./search-field";
 
 const withId = (ids: string[], id: string) =>
   ids.includes(id) ? ids : [...ids, id];
@@ -48,6 +49,7 @@ export function NotesApp({
   const [collections, setCollections] = useState(initialCollections);
   const [tags, setTags] = useState(initialTags);
   const [tagFilter, setTagFilter] = useState<Filter>("all");
+  const [search, setSearch] = useState("");
   // Groups open in the sidebar, and the collection last opened there.
   const [expanded, setExpanded] = useState<string[]>([UNCOLLECTED]);
   const [viewedCollection, setViewedCollection] = useState<string | null>(null);
@@ -62,7 +64,10 @@ export function NotesApp({
   const [status, setStatus] = useState(CLOSED);
 
   const openNote = notes.find((note) => note.id === openId);
-  const visibleNotes = notes.filter((note) => matches(tagFilter, note.tag_ids));
+  const searching = search.trim() !== "";
+  const visibleNotes = notes.filter(
+    (note) => matches(tagFilter, note.tag_ids) && matchesSearch(note, search),
+  );
 
   function show(id: string | null) {
     if (status.dirty && !window.confirm("Discard your unsaved changes?")) {
@@ -147,70 +152,74 @@ export function NotesApp({
   }
 
   return (
-    <div className="grid gap-8 md:grid-cols-[18rem_minmax(0,1fr)]">
-      <section className={cn(openId !== null && "hidden md:block")}>
-        <div className="mb-4 flex items-center justify-between">
-          <h1 className="text-2xl font-bold">Your notes</h1>
-          <Button
-            size="sm"
+    <div className="grid gap-6">
+      <SearchField value={search} onChange={setSearch} />
+      <div className="grid gap-8 md:grid-cols-[18rem_minmax(0,1fr)]">
+        <section className={cn(openId !== null && "hidden md:block")}>
+          <div className="mb-4 flex items-center justify-between">
+            <h1 className="text-2xl font-bold">Your notes</h1>
+            <Button
+              size="sm"
+              disabled={status.pending}
+              onClick={() => show("new")}
+            >
+              <Plus /> New
+            </Button>
+          </div>
+          <NameFilter
+            noun="tag"
+            label="Tag"
+            allLabel="Any tag"
+            noneLabel="No tags"
+            items={tags}
+            filter={tagFilter}
+            onFilterChange={setTagFilter}
+            onCreate={createTag}
+            onRename={renameTag}
+            onDelete={deleteTag}
+            onSaved={(saved) => setTags((current) => withItem(current, saved))}
+            onDeleted={tagDeleted}
+          />
+          {notes.length === 0 && (
+            <p className="mb-2 text-sm text-muted-foreground">
+              You have no notes yet.
+            </p>
+          )}
+          <NotesSidebar
+            notes={visibleNotes}
+            collections={collections}
+            tags={tags}
+            openId={openId}
+            expanded={expanded}
+            searching={searching}
             disabled={status.pending}
-            onClick={() => show("new")}
-          >
-            <Plus /> New
-          </Button>
-        </div>
-        <NameFilter
-          noun="tag"
-          label="Tag"
-          allLabel="Any tag"
-          noneLabel="No tags"
-          items={tags}
-          filter={tagFilter}
-          onFilterChange={setTagFilter}
-          onCreate={createTag}
-          onRename={renameTag}
-          onDelete={deleteTag}
-          onSaved={(saved) => setTags((current) => withItem(current, saved))}
-          onDeleted={tagDeleted}
-        />
-        {notes.length === 0 && (
-          <p className="mb-2 text-sm text-muted-foreground">
-            You have no notes yet.
-          </p>
-        )}
-        <NotesSidebar
-          notes={visibleNotes}
-          collections={collections}
-          tags={tags}
-          openId={openId}
-          expanded={expanded}
-          disabled={status.pending}
-          onToggle={toggleGroup}
-          onOpen={(note) => show(note.id)}
-          onCollectionSaved={collectionSaved}
-          onCollectionDeleted={collectionDeleted}
-        />
-      </section>
+            onToggle={toggleGroup}
+            onOpen={(note) => show(note.id)}
+            onCollectionSaved={collectionSaved}
+            onCollectionDeleted={collectionDeleted}
+          />
+        </section>
 
-      {openId === null ? (
-        <p className="hidden text-sm text-muted-foreground md:block md:pt-2">
-          Select a note, or create a new one.
-        </p>
-      ) : (
-        <NoteEditor
-          key={editorKey}
-          note={openNote}
-          startCollectionId={start.collectionId}
-          startTagIds={start.tagIds}
-          collections={collections}
-          tags={tags}
-          onSaved={noteSaved}
-          onTagsSaved={noteTagsSaved}
-          onDeleted={noteDeleted}
-          onClose={() => show(null)}
-          onStatusChange={setStatus}
-        />
-      )}
+        {openId === null ? (
+          <p className="hidden text-sm text-muted-foreground md:block md:pt-2">
+            Select a note, or create a new one.
+          </p>
+        ) : (
+          <NoteEditor
+            key={editorKey}
+            note={openNote}
+            startCollectionId={start.collectionId}
+            startTagIds={start.tagIds}
+            collections={collections}
+            tags={tags}
+            onSaved={noteSaved}
+            onTagsSaved={noteTagsSaved}
+            onDeleted={noteDeleted}
+            onClose={() => show(null)}
+            onStatusChange={setStatus}
+          />
+        )}
+      </div>
     </div>
   );
 }

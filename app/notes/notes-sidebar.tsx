@@ -32,6 +32,7 @@ export function NotesSidebar({
   tags,
   openId,
   expanded,
+  searching,
   disabled,
   onToggle,
   onOpen,
@@ -43,6 +44,8 @@ export function NotesSidebar({
   tags: Named[];
   openId: string | null;
   expanded: string[];
+  // While searching, only groups with matching notes show, all of them open.
+  searching: boolean;
   disabled: boolean;
   onToggle: (groupId: string) => void;
   onOpen: (note: Note) => void;
@@ -57,7 +60,9 @@ export function NotesSidebar({
   const groups: (Named & { isCollection: boolean })[] = [
     ...collections.map((collection) => ({ ...collection, isCollection: true })),
     { id: UNCOLLECTED, name: "Uncollected", isCollection: false },
-  ];
+  ].filter(
+    (group) => !searching || notes.some((note) => groupOf(note) === group.id),
+  );
 
   function openForm(next: string | null) {
     setForm(next);
@@ -108,10 +113,16 @@ export function NotesSidebar({
         </p>
       )}
 
+      {searching && groups.length === 0 && (
+        <p role="status" className="px-2 py-1 text-sm text-muted-foreground">
+          No notes match your search.
+        </p>
+      )}
+
       <ul className="grid gap-1">
         {groups.map((group) => {
           const groupNotes = notes.filter((note) => groupOf(note) === group.id);
-          const open = expanded.includes(group.id);
+          const open = searching || expanded.includes(group.id);
           const contentId = `group-${group.id}`;
 
           return (
@@ -120,6 +131,7 @@ export function NotesSidebar({
                 type="button"
                 aria-expanded={open}
                 aria-controls={contentId}
+                disabled={searching}
                 onClick={() => onToggle(group.id)}
                 className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
               >
@@ -137,7 +149,10 @@ export function NotesSidebar({
               </button>
 
               {open && (
-                <div id={contentId} className="ml-4 mt-1 grid gap-1 border-l pl-2">
+                <div
+                  id={contentId}
+                  className="ml-4 mt-1 grid gap-1 border-l pl-2"
+                >
                   {group.isCollection &&
                     (form === group.id ? (
                       <NameForm
