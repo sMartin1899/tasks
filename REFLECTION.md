@@ -116,3 +116,54 @@ Where: `app/notes/notes-app.tsx`, line 156, in commit `72d2712`.
 - **Not fixed:** the "No notes match your search" message can appear when it is
   the tag filter, not the search, that hides the notes. There are still no
   automated tests.
+
+## Collection sharing: a security issue found while planning
+
+**Found by:** Claude, while planning the feature, before any code was written.
+It was not found by a review command.
+
+### The issue
+
+The quickest way to let signed-out visitors open a shared collection is a
+database rule (a row level security policy) such as "anyone can read
+collections that have a sharing token". It looks safe, because the token is a
+long random code. But the rule applies to the whole table, not to one link. A
+visitor with no link at all could ask Supabase for every collection that has a
+token, and get each one's name and token back. With those tokens they could
+open every shared collection, from every user.
+
+I checked this on a temporary local database. With that rule in place, a
+signed-out visitor with no link asked for all collections and got back two
+users' shared collections, with their tokens.
+
+### Why it matters
+
+- **Private notes would be exposed to strangers.** Sharing a link is meant to
+  show one collection to the people who were sent it. This rule would have shown
+  every shared collection to anyone who knew how to ask.
+- **It would be easy to miss.** The app itself would work correctly: opening a
+  link would show the right notes. Nothing on screen shows the leak. It only
+  appears when someone talks to the database directly, which the publishable key
+  in the browser allows anyone to do.
+- **The random token would protect nothing.** A long token is only safe if
+  nobody can list the tokens.
+
+### What was done instead
+
+- Signed-out visitors still get no rule on any table.
+- They can only call one database function, `get_shared_collection(token)`. It
+  needs the exact token and returns just that collection's name and its notes'
+  titles, text and dates: no user ids, tags or other tokens.
+- Tokens are 43 random characters, and the database refuses short ones.
+- The owner can turn a link off with **Stop sharing**.
+- The shared page asks search engines not to list it, and doesn't pass its
+  address on to other sites.
+- **Tested** on a temporary local database with 24 checks. Among them: a wrong
+  or turned-off link returns nothing, signed-out visitors can't list
+  collections or read notes, and the function returns no ids or tags.
+
+### My notes
+
+- When something is made public, check what *else* becomes public with it, not
+  only that the intended page works.
+
