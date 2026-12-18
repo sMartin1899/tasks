@@ -24,6 +24,21 @@ export function groupOf(note: Note) {
   return note.collection_id ?? UNCOLLECTED;
 }
 
+// "search" while searching (with or without a tag filter), "tag" while only
+// filtering by tag, and "off" when every note is listed.
+export type FilterMode = "off" | "tag" | "search";
+
+// The notes in each group, keyed by group id, sorted through once.
+function byGroup(notes: Note[]) {
+  const groups = new Map<string, Note[]>();
+  for (const note of notes) {
+    const group = groups.get(groupOf(note));
+    if (group) group.push(note);
+    else groups.set(groupOf(note), [note]);
+  }
+  return groups;
+}
+
 // Collections as groups that expand to show their notes, then a group for
 // notes without a collection.
 export function NotesSidebar({
@@ -33,8 +48,7 @@ export function NotesSidebar({
   tags,
   openId,
   expanded,
-  searching,
-  filtering,
+  filterMode,
   disabled,
   onToggle,
   onOpen,
@@ -49,10 +63,9 @@ export function NotesSidebar({
   tags: Named[];
   openId: string | null;
   expanded: string[];
-  // While searching, groups are all open and can't be closed.
-  searching: boolean;
-  // While searching or filtering by tag, only groups with matching notes show.
-  filtering: boolean;
+  // While filtering, only groups with matching notes show. While searching,
+  // they are also all open and can't be closed.
+  filterMode: FilterMode;
   disabled: boolean;
   onToggle: (groupId: string) => void;
   onOpen: (note: Note) => void;
@@ -62,6 +75,8 @@ export function NotesSidebar({
 }) {
   // "new", or the id of the collection being renamed.
   const [form, setForm] = useState<string | null>(null);
+  const searching = filterMode === "search";
+  const filtering = filterMode !== "off";
   // A collection created during the current search or tag filter. It has no
   // notes yet, but stays visible so it doesn't look as if creating it failed.
   const [created, setCreated] = useState<string | null>(null);
@@ -72,6 +87,8 @@ export function NotesSidebar({
   }
   const { pending, error, setError, run } = useServerAction();
   const busy = disabled || pending;
+  const visibleByGroup = byGroup(notes);
+  const allByGroup = byGroup(allNotes);
 
   const groups: (Named & { isCollection: boolean })[] = [
     ...collections.map((collection) => ({ ...collection, isCollection: true })),
@@ -81,7 +98,7 @@ export function NotesSidebar({
       !filtering ||
       group.id === form ||
       group.id === created ||
-      notes.some((note) => groupOf(note) === group.id),
+      visibleByGroup.has(group.id),
   );
 
   function openForm(next: string | null) {
@@ -142,7 +159,7 @@ export function NotesSidebar({
 
       <ul className="grid gap-1">
         {groups.map((group) => {
-          const groupNotes = notes.filter((note) => groupOf(note) === group.id);
+          const groupNotes = visibleByGroup.get(group.id) ?? [];
           const open = searching || expanded.includes(group.id);
           const contentId = `group-${group.id}`;
 
@@ -215,9 +232,8 @@ export function NotesSidebar({
                   {groupNotes.length === 0 ? (
                     <EmptyGroup
                       isCollection={group.isCollection}
-                      hasNotes={allNotes.some(
-                        (note) => groupOf(note) === group.id,
-                      )}
+                      hasNotes={allByGroup.has(group.id)}
+                      noNotesAtAll={allNotes.length === 0}
                       disabled={disabled}
                       onNewNote={() => onNewNote(group.id)}
                     />
@@ -250,14 +266,19 @@ export function NotesSidebar({
 function EmptyGroup({
   isCollection,
   hasNotes,
+  noNotesAtAll,
   disabled,
   onNewNote,
 }: {
   isCollection: boolean;
   hasNotes: boolean;
+  noNotesAtAll: boolean;
   disabled: boolean;
   onNewNote: () => void;
 }) {
+  // With no notes at all, the page already says so above the sidebar.
+  if (!isCollection && noNotesAtAll) return null;
+
   const text = hasNotes
     ? "None of the notes here match your search or tag filter."
     : isCollection

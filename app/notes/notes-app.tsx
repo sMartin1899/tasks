@@ -15,7 +15,12 @@ import { cn } from "@/lib/utils";
 
 import { type Filter, NameFilter } from "./name-filter";
 import { type EditorStatus, NoteEditor } from "./note-editor";
-import { groupOf, NotesSidebar, UNCOLLECTED } from "./notes-sidebar";
+import {
+  type FilterMode,
+  groupOf,
+  NotesSidebar,
+  UNCOLLECTED,
+} from "./notes-sidebar";
 import { matchesSearch, SearchField, searchTextOf } from "./search-field";
 
 const withId = (ids: string[], id: string) =>
@@ -65,12 +70,16 @@ export function NotesApp({
 
   const openNote = notes.find((note) => note.id === openId);
   const searchText = searchTextOf(search);
-  const searching = searchText !== "";
+  // The tag being filtered by, or null. A filter for a tag that is no longer
+  // in the list counts as no filter, so it can't hide every note.
+  const filterTag = tags.find(({ id }) => id === tagFilter) ?? null;
+  const activeTagFilter = tagFilter === "none" || filterTag ? tagFilter : "all";
+  const filterMode: FilterMode =
+    searchText !== "" ? "search" : activeTagFilter !== "all" ? "tag" : "off";
   const visibleNotes = notes.filter(
     (note) =>
-      matches(tagFilter, note.tag_ids) && matchesSearch(note, searchText),
+      matches(activeTagFilter, note.tag_ids) && matchesSearch(note, searchText),
   );
-  const filtering = searching || tagFilter !== "all";
 
   // A new note starts in startCollection (by default the collection being
   // viewed) and with the tag being viewed.
@@ -195,12 +204,8 @@ export function NotesApp({
             visibleNotes.length === 0 && (
               <NoMatches
                 search={search.trim()}
-                tagName={
-                  tagFilter === "all" || tagFilter === "none"
-                    ? null
-                    : (tags.find(({ id }) => id === tagFilter)?.name ?? null)
-                }
-                untaggedOnly={tagFilter === "none"}
+                tagName={filterTag?.name ?? null}
+                untaggedOnly={activeTagFilter === "none"}
                 onClearSearch={() => setSearch("")}
                 onClearTagFilter={() => setTagFilter("all")}
               />
@@ -213,8 +218,7 @@ export function NotesApp({
             tags={tags}
             openId={openId}
             expanded={expanded}
-            searching={searching}
-            filtering={filtering}
+            filterMode={filterMode}
             disabled={status.pending}
             onToggle={toggleGroup}
             onOpen={(note) => show(note.id)}
@@ -272,7 +276,9 @@ function NoMatches({
     ? `No notes${tagPart} match "${search}".`
     : untaggedOnly
       ? "All your notes have tags."
-      : `No notes have the tag "${tagName}".`;
+      : tagName
+        ? `No notes have the tag "${tagName}".`
+        : "No notes match.";
   const tagFiltering = tagName !== null || untaggedOnly;
 
   return (
@@ -289,7 +295,7 @@ function NoMatches({
         )}
         {tagFiltering && (
           <Button size="sm" variant="outline" onClick={onClearTagFilter}>
-            Show all tags
+            Clear tag filter
           </Button>
         )}
       </div>
