@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { type Filter, NameFilter } from "./name-filter";
 import { type EditorStatus, NoteEditor } from "./note-editor";
 import { groupOf, NotesSidebar, UNCOLLECTED } from "./notes-sidebar";
-import { matchesSearch, SearchField } from "./search-field";
+import { matchesSearch, SearchField, searchTextOf } from "./search-field";
 
 const withId = (ids: string[], id: string) =>
   ids.includes(id) ? ids : [...ids, id];
@@ -64,9 +64,11 @@ export function NotesApp({
   const [status, setStatus] = useState(CLOSED);
 
   const openNote = notes.find((note) => note.id === openId);
-  const searching = search.trim() !== "";
+  const searchText = searchTextOf(search);
+  const searching = searchText !== "";
   const visibleNotes = notes.filter(
-    (note) => matches(tagFilter, note.tag_ids) && matchesSearch(note, search),
+    (note) =>
+      matches(tagFilter, note.tag_ids) && matchesSearch(note, searchText),
   );
 
   function show(id: string | null) {
@@ -153,7 +155,10 @@ export function NotesApp({
 
   return (
     <div className="grid gap-6">
-      <SearchField value={search} onChange={setSearch} />
+      {/* On phones an open note hides the sidebar, so hide its search too. */}
+      <div className={cn(openId !== null && "hidden md:block")}>
+        <SearchField value={search} onChange={setSearch} />
+      </div>
       <div className="grid gap-8 md:grid-cols-[18rem_minmax(0,1fr)]">
         <section className={cn(openId !== null && "hidden md:block")}>
           <div className="mb-4 flex items-center justify-between">

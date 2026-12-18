@@ -54,6 +54,14 @@ export function NotesSidebar({
 }) {
   // "new", or the id of the collection being renamed.
   const [form, setForm] = useState<string | null>(null);
+  // A collection created during the current search. It has no notes yet, but
+  // stays visible so it doesn't look as if creating it failed.
+  const [created, setCreated] = useState<string | null>(null);
+  const [wasSearching, setWasSearching] = useState(searching);
+  if (wasSearching !== searching) {
+    setWasSearching(searching);
+    if (!searching) setCreated(null);
+  }
   const { pending, error, setError, run } = useServerAction();
   const busy = disabled || pending;
 
@@ -61,7 +69,11 @@ export function NotesSidebar({
     ...collections.map((collection) => ({ ...collection, isCollection: true })),
     { id: UNCOLLECTED, name: "Uncollected", isCollection: false },
   ].filter(
-    (group) => !searching || notes.some((note) => groupOf(note) === group.id),
+    (group) =>
+      !searching ||
+      group.id === form ||
+      group.id === created ||
+      notes.some((note) => groupOf(note) === group.id),
   );
 
   function openForm(next: string | null) {
@@ -70,6 +82,7 @@ export function NotesSidebar({
   }
 
   function saved(collection: Named) {
+    if (form === "new" && searching) setCreated(collection.id);
     setForm(null);
     onCollectionSaved(collection);
   }
@@ -118,6 +131,11 @@ export function NotesSidebar({
           No notes match your search.
         </p>
       )}
+      {searching && groups.length > 0 && (
+        <p className="px-2 text-xs text-muted-foreground">
+          Showing matching notes. Clear the search to open and close groups.
+        </p>
+      )}
 
       <ul className="grid gap-1">
         {groups.map((group) => {
@@ -132,8 +150,13 @@ export function NotesSidebar({
                 aria-expanded={open}
                 aria-controls={contentId}
                 disabled={searching}
+                title={
+                  searching
+                    ? "Clear the search to open and close groups"
+                    : undefined
+                }
                 onClick={() => onToggle(group.id)}
-                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium hover:bg-accent focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-default disabled:hover:bg-transparent"
               >
                 <ChevronRight
                   aria-hidden

@@ -5,9 +5,14 @@ import { Search, X } from "lucide-react";
 import type { Note } from "@/app/lib/db";
 import { Input } from "@/components/ui/input";
 
-// True when the note's title or body contains the search text, ignoring case.
-export function matchesSearch(note: Note, search: string) {
-  const text = search.trim().toLowerCase();
+// The search box's text, prepared once for matching against every note.
+export function searchTextOf(search: string) {
+  return search.trim().toLowerCase();
+}
+
+// True when the note's title or body contains the text, ignoring case. The
+// text must come from searchTextOf.
+export function matchesSearch(note: Note, text: string) {
   if (text === "") return true;
   return (
     note.title.toLowerCase().includes(text) ||
