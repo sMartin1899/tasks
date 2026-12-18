@@ -28,39 +28,47 @@ export function groupOf(note: Note) {
 // notes without a collection.
 export function NotesSidebar({
   notes,
+  allNotes,
   collections,
   tags,
   openId,
   expanded,
   searching,
+  filtering,
   disabled,
   onToggle,
   onOpen,
+  onNewNote,
   onCollectionSaved,
   onCollectionDeleted,
 }: {
+  // The notes that match the search and tag filter, and all notes.
   notes: Note[];
+  allNotes: Note[];
   collections: Named[];
   tags: Named[];
   openId: string | null;
   expanded: string[];
-  // While searching, only groups with matching notes show, all of them open.
+  // While searching, groups are all open and can't be closed.
   searching: boolean;
+  // While searching or filtering by tag, only groups with matching notes show.
+  filtering: boolean;
   disabled: boolean;
   onToggle: (groupId: string) => void;
   onOpen: (note: Note) => void;
+  onNewNote: (collectionId: string) => void;
   onCollectionSaved: (collection: Named) => void;
   onCollectionDeleted: (id: string) => void;
 }) {
   // "new", or the id of the collection being renamed.
   const [form, setForm] = useState<string | null>(null);
-  // A collection created during the current search. It has no notes yet, but
-  // stays visible so it doesn't look as if creating it failed.
+  // A collection created during the current search or tag filter. It has no
+  // notes yet, but stays visible so it doesn't look as if creating it failed.
   const [created, setCreated] = useState<string | null>(null);
-  const [wasSearching, setWasSearching] = useState(searching);
-  if (wasSearching !== searching) {
-    setWasSearching(searching);
-    if (!searching) setCreated(null);
+  const [wasFiltering, setWasFiltering] = useState(filtering);
+  if (wasFiltering !== filtering) {
+    setWasFiltering(filtering);
+    if (!filtering) setCreated(null);
   }
   const { pending, error, setError, run } = useServerAction();
   const busy = disabled || pending;
@@ -70,7 +78,7 @@ export function NotesSidebar({
     { id: UNCOLLECTED, name: "Uncollected", isCollection: false },
   ].filter(
     (group) =>
-      !searching ||
+      !filtering ||
       group.id === form ||
       group.id === created ||
       notes.some((note) => groupOf(note) === group.id),
@@ -82,7 +90,7 @@ export function NotesSidebar({
   }
 
   function saved(collection: Named) {
-    if (form === "new" && searching) setCreated(collection.id);
+    if (form === "new" && filtering) setCreated(collection.id);
     setForm(null);
     onCollectionSaved(collection);
   }
@@ -126,12 +134,7 @@ export function NotesSidebar({
         </p>
       )}
 
-      {searching && groups.length === 0 && (
-        <p role="status" className="px-2 py-1 text-sm text-muted-foreground">
-          No notes match your search.
-        </p>
-      )}
-      {searching && groups.length > 0 && (
+      {searching && notes.length > 0 && (
         <p className="px-2 text-xs text-muted-foreground">
           Showing matching notes. Clear the search to open and close groups.
         </p>
@@ -210,9 +213,14 @@ export function NotesSidebar({
                     ))}
 
                   {groupNotes.length === 0 ? (
-                    <p className="px-2 py-1 text-sm text-muted-foreground">
-                      No notes here.
-                    </p>
+                    <EmptyGroup
+                      isCollection={group.isCollection}
+                      hasNotes={allNotes.some(
+                        (note) => groupOf(note) === group.id,
+                      )}
+                      disabled={disabled}
+                      onNewNote={() => onNewNote(group.id)}
+                    />
                   ) : (
                     <ul className="grid gap-1">
                       {groupNotes.map((note) => (
@@ -235,6 +243,41 @@ export function NotesSidebar({
         })}
       </ul>
     </nav>
+  );
+}
+
+// What an open group shows when none of its notes are listed.
+function EmptyGroup({
+  isCollection,
+  hasNotes,
+  disabled,
+  onNewNote,
+}: {
+  isCollection: boolean;
+  hasNotes: boolean;
+  disabled: boolean;
+  onNewNote: () => void;
+}) {
+  const text = hasNotes
+    ? "None of the notes here match your search or tag filter."
+    : isCollection
+      ? "This collection has no notes yet."
+      : "Every note is in a collection.";
+
+  return (
+    <div className="grid justify-items-start gap-1 px-2 py-1">
+      <p className="text-sm text-muted-foreground">{text}</p>
+      {isCollection && !hasNotes && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={disabled}
+          onClick={onNewNote}
+        >
+          <Plus /> New note here
+        </Button>
+      )}
+    </div>
   );
 }
 

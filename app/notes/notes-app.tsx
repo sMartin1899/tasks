@@ -70,17 +70,19 @@ export function NotesApp({
     (note) =>
       matches(tagFilter, note.tag_ids) && matchesSearch(note, searchText),
   );
+  const filtering = searching || tagFilter !== "all";
 
-  function show(id: string | null) {
+  // A new note starts in startCollection (by default the collection being
+  // viewed) and with the tag being viewed.
+  function show(id: string | null, startCollection = viewedCollection) {
     if (status.dirty && !window.confirm("Discard your unsaved changes?")) {
       return;
     }
-    // A new note starts with the collection and tag being viewed.
     const isKnown = (items: Named[], id: string | null) =>
       items.some((item) => item.id === id);
     setStart({
-      collectionId: isKnown(collections, viewedCollection)
-        ? viewedCollection
+      collectionId: isKnown(collections, startCollection)
+        ? startCollection
         : null,
       tagIds: isKnown(tags, tagFilter) ? [tagFilter] : [],
     });
@@ -185,21 +187,38 @@ export function NotesApp({
             onSaved={(saved) => setTags((current) => withItem(current, saved))}
             onDeleted={tagDeleted}
           />
-          {notes.length === 0 && (
+          {notes.length === 0 ? (
             <p className="mb-2 text-sm text-muted-foreground">
-              You have no notes yet.
+              You have no notes yet. Click New to write your first one.
             </p>
+          ) : (
+            visibleNotes.length === 0 && (
+              <NoMatches
+                search={search.trim()}
+                tagName={
+                  tagFilter === "all" || tagFilter === "none"
+                    ? null
+                    : (tags.find(({ id }) => id === tagFilter)?.name ?? null)
+                }
+                untaggedOnly={tagFilter === "none"}
+                onClearSearch={() => setSearch("")}
+                onClearTagFilter={() => setTagFilter("all")}
+              />
+            )
           )}
           <NotesSidebar
             notes={visibleNotes}
+            allNotes={notes}
             collections={collections}
             tags={tags}
             openId={openId}
             expanded={expanded}
             searching={searching}
+            filtering={filtering}
             disabled={status.pending}
             onToggle={toggleGroup}
             onOpen={(note) => show(note.id)}
+            onNewNote={(collectionId) => show("new", collectionId)}
             onCollectionSaved={collectionSaved}
             onCollectionDeleted={collectionDeleted}
           />
@@ -223,6 +242,55 @@ export function NotesApp({
             onClose={() => show(null)}
             onStatusChange={setStatus}
           />
+        )}
+      </div>
+    </div>
+  );
+}
+
+// Shown when the search or tag filter hides every note, with buttons to undo
+// whichever of them is on.
+function NoMatches({
+  search,
+  tagName,
+  untaggedOnly,
+  onClearSearch,
+  onClearTagFilter,
+}: {
+  search: string;
+  tagName: string | null;
+  untaggedOnly: boolean;
+  onClearSearch: () => void;
+  onClearTagFilter: () => void;
+}) {
+  const tagPart = tagName
+    ? ` with the tag "${tagName}"`
+    : untaggedOnly
+      ? " without tags"
+      : "";
+  const text = search
+    ? `No notes${tagPart} match "${search}".`
+    : untaggedOnly
+      ? "All your notes have tags."
+      : `No notes have the tag "${tagName}".`;
+  const tagFiltering = tagName !== null || untaggedOnly;
+
+  return (
+    <div
+      role="status"
+      className="mb-3 grid justify-items-start gap-2 rounded-md border border-dashed p-3"
+    >
+      <p className="text-sm text-muted-foreground">{text}</p>
+      <div className="flex flex-wrap gap-2">
+        {search && (
+          <Button size="sm" variant="outline" onClick={onClearSearch}>
+            Clear search
+          </Button>
+        )}
+        {tagFiltering && (
+          <Button size="sm" variant="outline" onClick={onClearTagFilter}>
+            Show all tags
+          </Button>
         )}
       </div>
     </div>
