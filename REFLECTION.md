@@ -77,3 +77,42 @@ it might be.
 - **Tested** with a simulation on a temporary local database: the old way of saving
   lost the tag, and the new way keeps it. Not yet tested with two real devices.
 - **Still the case:** for a note's title, text and collection, the last save wins.
+
+## PR #4: Add a search field
+
+**Command:** `/code-refactoring:refactor-clean`, the same third-party command as
+for PR #1 and PR #2.
+**Run on:** the diff of PR #4 (`master...search-field`), before merging.
+
+### Finding
+
+On phones, the search box stayed at the top of the page when a note was open,
+even though opening a note hides the list of notes. Typing in it filtered a list
+that could not be seen, so the search looked broken.
+
+Where: `app/notes/notes-app.tsx`, line 156, in commit `72d2712`.
+
+### My notes
+
+- **Always consider the phone UI.** I tested the search on a computer screen,
+  where it worked. The problem only shows on a small screen, so every new feature
+  should also be checked at phone size.
+- **Test new features extensively.** When a new feature such as the search field
+  is added, I should test it thoroughly before merging, including how it works
+  together with the existing features: collections, tags, the tag filter,
+  creating and renaming collections, and phone screens. The review found that a
+  collection created during a search disappeared, which my own test missed.
+
+### Change made
+
+- **Phone screens:** the search box now hides together with the list of notes
+  while a note is open on a small screen.
+- **Also fixed from the same review:**
+  - A collection created or being renamed during a search now stays visible
+    instead of disappearing.
+  - While searching, a short line explains that groups can be opened and closed
+    again once the search is cleared.
+  - The search text is prepared once per keystroke instead of once per note.
+- **Not fixed:** the "No notes match your search" message can appear when it is
+  the tag filter, not the search, that hides the notes. There are still no
+  automated tests.
