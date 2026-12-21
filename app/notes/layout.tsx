@@ -11,7 +11,7 @@ export default function NotesLayout({
   return (
     <div className="min-h-screen flex flex-col">
       <header className="border-b border-b-foreground/10">
-        <div className="mx-auto w-full max-w-5xl min-h-16 flex flex-wrap justify-between items-center gap-3 px-5 py-3 text-sm">
+        <div className="mx-auto w-full max-w-6xl min-h-16 flex flex-wrap justify-between items-center gap-3 px-5 py-3 text-sm">
           <Link href="/notes" className="font-semibold">
             Notes
           </Link>
@@ -23,7 +23,7 @@ export default function NotesLayout({
           </div>
         </div>
       </header>
-      <main className="mx-auto w-full max-w-5xl flex-1 px-5 py-10">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-10">
         {children}
       </main>
     </div>

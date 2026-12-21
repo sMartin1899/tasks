@@ -1,43 +1,62 @@
 "use client";
 
-import { Plus } from "lucide-react";
+import { Link2, Plus } from "lucide-react";
 import { useState } from "react";
 
 import {
-  createTag,
-  deleteTag,
   type Collection,
+  createCollection,
+  createTag,
+  deleteCollection,
+  deleteTag,
   type Named,
   type Note,
+  renameCollection,
   renameTag,
 } from "@/app/lib/db";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 
-import { type Filter, NameFilter } from "./name-filter";
+import { CollectionSharing } from "./collection-sharing";
+import { NameList } from "./name-list";
 import { type EditorStatus, NoteEditor } from "./note-editor";
-import {
-  type FilterMode,
-  groupOf,
-  NotesSidebar,
-  UNCOLLECTED,
-} from "./notes-sidebar";
+import { NoteResults } from "./note-results";
+import { Panel } from "./panel";
 import { matchesSearch, SearchField, searchTextOf } from "./search-field";
+import { hasAllTags, TagFilter } from "./tag-filter";
 
-const withId = (ids: string[], id: string) =>
-  ids.includes(id) ? ids : [...ids, id];
+const NOTES_PANEL = "notes-panel";
+
 const withoutId = (ids: string[], id: string) => ids.filter((x) => x !== id);
-
-function matches(filter: Filter, ids: string[]) {
-  if (filter === "all") return true;
-  return filter === "none" ? ids.length === 0 : ids.includes(filter);
-}
 
 // Adds an item, or replaces the one with the same id, keeping names in order.
 function withItem<T extends Named>(items: T[], saved: T) {
   return [...items.filter(({ id }) => id !== saved.id), saved].sort((a, b) =>
     a.name.localeCompare(b.name),
   );
+}
+
+// How many notes each collection or tag has, by id.
+function countBy(notes: Note[], idsOf: (note: Note) => (string | null)[]) {
+  const counts = new Map<string, number>();
+  for (const note of notes) {
+    for (const id of idsOf(note)) {
+      if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+// Brings the notes box into view when a note opens in it, for example after
+// clicking a result further down the page or on a phone.
+function revealNotesPanel() {
+  requestAnimationFrame(() => {
+    const panel = document.getElementById(NOTES_PANEL);
+    if (!panel) return;
+    const { top } = panel.getBoundingClientRect();
+    if (top < 0 || top > window.innerHeight - 80) {
+      panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  });
 }
 
 const CLOSED: EditorStatus = { dirty: false, pending: false };
@@ -54,61 +73,38 @@ export function NotesApp({
   const [notes, setNotes] = useState(initialNotes);
   const [collections, setCollections] = useState(initialCollections);
   const [tags, setTags] = useState(initialTags);
-  const [tagFilter, setTagFilter] = useState<Filter>("all");
   const [search, setSearch] = useState("");
-  // Groups open in the sidebar, and the collection last opened there.
-  const [expanded, setExpanded] = useState<string[]>([UNCOLLECTED]);
-  const [viewedCollection, setViewedCollection] = useState<string | null>(null);
+  // The tag buttons that are pressed.
+  const [selectedTags, setSelectedTags] = useState<string[]>([]);
   // A note's id, "new" for an unsaved note, or null when the editor is closed.
   const [openId, setOpenId] = useState<string | null>(null);
   // Changes whenever a different note is opened, so the editor starts afresh.
   const [editorKey, setEditorKey] = useState(0);
-  const [start, setStart] = useState({
-    collectionId: null as string | null,
-    tagIds: [] as string[],
-  });
+  const [startTagIds, setStartTagIds] = useState<string[]>([]);
   const [status, setStatus] = useState(CLOSED);
 
   const openNote = notes.find((note) => note.id === openId);
   const searchText = searchTextOf(search);
-  // The tag being filtered by, or null. A filter for a tag that is no longer
-  // in the list counts as no filter, so it can't hide every note.
-  const filterTag = tags.find(({ id }) => id === tagFilter) ?? null;
-  const activeTagFilter = tagFilter === "none" || filterTag ? tagFilter : "all";
-  const filterMode: FilterMode =
-    searchText !== "" ? "search" : activeTagFilter !== "all" ? "tag" : "off";
+  // Ignore a selected tag that is no longer in the list.
+  const activeTags = selectedTags.filter((id) =>
+    tags.some((tag) => tag.id === id),
+  );
   const visibleNotes = notes.filter(
     (note) =>
-      matches(activeTagFilter, note.tag_ids) && matchesSearch(note, searchText),
+      hasAllTags(note.tag_ids, activeTags) && matchesSearch(note, searchText),
   );
+  const filtering = searchText !== "" || activeTags.length > 0;
 
-  // A new note starts in startCollection (by default the collection being
-  // viewed) and with the tag being viewed.
-  function show(id: string | null, startCollection = viewedCollection) {
+  // A new note starts with the tags being filtered by.
+  function show(id: string | null) {
     if (status.dirty && !window.confirm("Discard your unsaved changes?")) {
       return;
     }
-    const isKnown = (items: Named[], id: string | null) =>
-      items.some((item) => item.id === id);
-    setStart({
-      collectionId: isKnown(collections, startCollection)
-        ? startCollection
-        : null,
-      tagIds: isKnown(tags, tagFilter) ? [tagFilter] : [],
-    });
+    setStartTagIds(activeTags);
     setOpenId(id);
     setEditorKey((key) => key + 1);
     setStatus(CLOSED);
-  }
-
-  function toggleGroup(groupId: string) {
-    if (expanded.includes(groupId)) {
-      setExpanded(withoutId(expanded, groupId));
-      if (viewedCollection === groupId) setViewedCollection(null);
-    } else {
-      setExpanded(withId(expanded, groupId));
-      setViewedCollection(groupId === UNCOLLECTED ? null : groupId);
-    }
+    if (id !== null) revealNotesPanel();
   }
 
   function noteSaved(saved: Note) {
@@ -117,8 +113,6 @@ export function NotesApp({
       ...current.filter(({ id }) => id !== saved.id),
     ]);
     setOpenId(saved.id);
-    // Keep the saved note visible in the sidebar.
-    setExpanded((current) => withId(current, groupOf(saved)));
   }
 
   function noteTagsSaved(noteId: string, tagIds: string[]) {
@@ -137,8 +131,6 @@ export function NotesApp({
 
   function collectionSaved(saved: Collection) {
     setCollections((current) => withItem(current, saved));
-    setExpanded((current) => withId(current, saved.id));
-    setViewedCollection(saved.id);
   }
 
   function collectionDeleted(deletedId: string) {
@@ -150,8 +142,6 @@ export function NotesApp({
           : note,
       ),
     );
-    setExpanded((current) => withoutId(current, deletedId));
-    setViewedCollection((current) => (current === deletedId ? null : current));
   }
 
   function tagDeleted(deletedId: string) {
@@ -162,130 +152,177 @@ export function NotesApp({
         tag_ids: withoutId(note.tag_ids, deletedId),
       })),
     );
-    setTagFilter("all");
+    setSelectedTags((current) => withoutId(current, deletedId));
   }
 
   return (
-    <div className="grid gap-6">
-      {/* On phones an open note hides the sidebar, so hide its search too. */}
-      <div className={cn(openId !== null && "hidden md:block")}>
-        <SearchField value={search} onChange={setSearch} />
-      </div>
-      <div className="grid gap-8 md:grid-cols-[18rem_minmax(0,1fr)]">
-        <section className={cn(openId !== null && "hidden md:block")}>
-          <div className="mb-4 flex items-center justify-between">
-            <h1 className="text-2xl font-bold">Your notes</h1>
-            <Button
-              size="sm"
-              disabled={status.pending}
-              onClick={() => show("new")}
-            >
-              <Plus /> New
-            </Button>
-          </div>
-          <NameFilter
-            noun="tag"
-            label="Tag"
-            allLabel="Any tag"
-            noneLabel="No tags"
-            items={tags}
-            filter={tagFilter}
-            onFilterChange={setTagFilter}
-            onCreate={createTag}
-            onRename={renameTag}
-            onDelete={deleteTag}
-            onSaved={(saved) => setTags((current) => withItem(current, saved))}
-            onDeleted={tagDeleted}
-          />
-          {notes.length === 0 ? (
-            <p className="mb-2 text-sm text-muted-foreground">
-              You have no notes yet. Click New to write your first one.
+    <div className="grid gap-6 md:grid-cols-[22rem_minmax(0,1fr)] md:items-start">
+      <div className="grid gap-6">
+        <Panel
+          id={NOTES_PANEL}
+          title={openId === null ? "Notes" : openNote ? "Edit note" : "New note"}
+          action={
+            openId !== "new" && (
+              <Button
+                size="sm"
+                disabled={status.pending}
+                onClick={() => show("new")}
+              >
+                <Plus /> New note
+              </Button>
+            )
+          }
+        >
+          {openId === null ? (
+            <p className="text-sm text-muted-foreground">
+              {notes.length === 0
+                ? "You have no notes yet. Click New note to write your first one."
+                : "Pick a note from the results to edit or delete it, or create a new one."}
             </p>
           ) : (
-            visibleNotes.length === 0 && (
-              <NoMatches
-                search={search.trim()}
-                tagName={filterTag?.name ?? null}
-                untaggedOnly={activeTagFilter === "none"}
-                onClearSearch={() => setSearch("")}
-                onClearTagFilter={() => setTagFilter("all")}
-              />
-            )
+            <NoteEditor
+              key={editorKey}
+              note={openNote}
+              startCollectionId={null}
+              startTagIds={startTagIds}
+              collections={collections}
+              tags={tags}
+              onSaved={noteSaved}
+              onTagsSaved={noteTagsSaved}
+              onDeleted={noteDeleted}
+              onClose={() => show(null)}
+              onStatusChange={setStatus}
+            />
           )}
-          <NotesSidebar
-            notes={visibleNotes}
-            allNotes={notes}
-            collections={collections}
-            tags={tags}
-            openId={openId}
-            expanded={expanded}
-            filterMode={filterMode}
-            disabled={status.pending}
-            onToggle={toggleGroup}
-            onOpen={(note) => show(note.id)}
-            onNewNote={(collectionId) => show("new", collectionId)}
-            onCollectionSaved={collectionSaved}
-            onCollectionDeleted={collectionDeleted}
-          />
-        </section>
+        </Panel>
 
-        {openId === null ? (
-          <p className="hidden text-sm text-muted-foreground md:block md:pt-2">
-            Select a note, or create a new one.
-          </p>
-        ) : (
-          <NoteEditor
-            key={editorKey}
-            note={openNote}
-            startCollectionId={start.collectionId}
-            startTagIds={start.tagIds}
-            collections={collections}
-            tags={tags}
-            onSaved={noteSaved}
-            onTagsSaved={noteTagsSaved}
-            onDeleted={noteDeleted}
-            onClose={() => show(null)}
-            onStatusChange={setStatus}
-          />
-        )}
+        <NameList
+          id="collections-panel"
+          title="Collections"
+          noun="collection"
+          items={collections}
+          counts={countBy(notes, (note) => [note.collection_id])}
+          emptyText="You have no collections yet."
+          disabled={status.pending}
+          onCreate={createCollection}
+          onRename={renameCollection}
+          onDelete={deleteCollection}
+          onSaved={collectionSaved}
+          onDeleted={collectionDeleted}
+          deleteMessage={(collection) =>
+            `Delete the collection "${collection.name}"? Its notes are kept.` +
+            (collection.share_token
+              ? " Its sharing link will stop working."
+              : "")
+          }
+          renderExtra={(collection, busy) => (
+            <details className="group pl-2">
+              <summary className="flex w-fit cursor-pointer list-none items-center gap-1 rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+                <Link2 aria-hidden className="size-3.5" />
+                {collection.share_token ? "Shared with a link" : "Sharing"}
+              </summary>
+              <div className="mt-1">
+                <CollectionSharing
+                  collection={collection}
+                  disabled={busy}
+                  onSaved={collectionSaved}
+                />
+              </div>
+            </details>
+          )}
+        />
+
+        <NameList
+          id="tags-panel"
+          title="Tags"
+          noun="tag"
+          items={tags}
+          counts={countBy(notes, (note) => note.tag_ids)}
+          emptyText="You have no tags yet."
+          disabled={status.pending}
+          onCreate={createTag}
+          onRename={renameTag}
+          onDelete={deleteTag}
+          onSaved={(saved) => setTags((current) => withItem(current, saved))}
+          onDeleted={tagDeleted}
+        />
+      </div>
+
+      <div className="grid content-start gap-4">
+        <SearchField value={search} onChange={setSearch} />
+        <TagFilter
+          tags={tags}
+          selected={activeTags}
+          onChange={setSelectedTags}
+        />
+        <Panel
+          id="results-panel"
+          title="Results"
+          action={
+            <span role="status" className="text-sm text-muted-foreground">
+              {filtering
+                ? `${visibleNotes.length} of ${notes.length} notes`
+                : `${notes.length} ${notes.length === 1 ? "note" : "notes"}`}
+            </span>
+          }
+        >
+          {notes.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Your notes will appear here.
+            </p>
+          ) : visibleNotes.length === 0 ? (
+            <NoMatches
+              search={search.trim()}
+              tagNames={tags
+                .filter(({ id }) => activeTags.includes(id))
+                .map(({ name }) => name)}
+              onClearSearch={() => setSearch("")}
+              onClearTags={() => setSelectedTags([])}
+            />
+          ) : (
+            <NoteResults
+              notes={visibleNotes}
+              collections={collections}
+              tags={tags}
+              openId={openId}
+              disabled={status.pending}
+              onOpen={(note) => show(note.id)}
+            />
+          )}
+        </Panel>
       </div>
     </div>
   );
 }
 
-// Shown when the search or tag filter hides every note, with buttons to undo
+// Shown when the search or tag buttons hide every note, with buttons to undo
 // whichever of them is on.
 function NoMatches({
   search,
-  tagName,
-  untaggedOnly,
+  tagNames,
   onClearSearch,
-  onClearTagFilter,
+  onClearTags,
 }: {
   search: string;
-  tagName: string | null;
-  untaggedOnly: boolean;
+  tagNames: string[];
   onClearSearch: () => void;
-  onClearTagFilter: () => void;
+  onClearTags: () => void;
 }) {
-  const tagPart = tagName
-    ? ` with the tag "${tagName}"`
-    : untaggedOnly
-      ? " without tags"
-      : "";
+  const quoted = tagNames.map((name) => `"${name}"`).join(", ");
+  const tagPart =
+    tagNames.length === 0
+      ? ""
+      : tagNames.length === 1
+        ? ` with the tag ${quoted}`
+        : ` with all of the tags ${quoted}`;
   const text = search
     ? `No notes${tagPart} match "${search}".`
-    : untaggedOnly
-      ? "All your notes have tags."
-      : tagName
-        ? `No notes have the tag "${tagName}".`
-        : "No notes match.";
-  const tagFiltering = tagName !== null || untaggedOnly;
+    : `No notes${tagPart}.`;
 
   return (
     <div
       role="status"
-      className="mb-3 grid justify-items-start gap-2 rounded-md border border-dashed p-3"
+      className="grid justify-items-start gap-2 rounded-md border border-dashed p-3"
     >
       <p className="text-sm text-muted-foreground">{text}</p>
       <div className="flex flex-wrap gap-2">
@@ -294,9 +331,9 @@ function NoMatches({
             Clear search
           </Button>
         )}
-        {tagFiltering && (
-          <Button size="sm" variant="outline" onClick={onClearTagFilter}>
-            Clear tag filter
+        {tagNames.length > 0 && (
+          <Button size="sm" variant="outline" onClick={onClearTags}>
+            Clear tags
           </Button>
         )}
       </div>
