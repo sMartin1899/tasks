@@ -1,6 +1,5 @@
 "use client";
 
-import { ArrowLeft } from "lucide-react";
 import { type FormEvent, useEffect, useState, useTransition } from "react";
 
 import {
@@ -169,16 +168,6 @@ export function NoteEditor({
 
   return (
     <form onSubmit={save} className="flex flex-col gap-4">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="self-start md:hidden"
-        disabled={pending}
-        onClick={onClose}
-      >
-        <ArrowLeft /> Back to notes
-      </Button>
       <div className="grid gap-2">
         <Label htmlFor="note-title">Title</Label>
         <Input
@@ -214,7 +203,7 @@ export function NoteEditor({
         <legend className="mb-2 text-sm font-medium leading-none">Tags</legend>
         {tags.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            You have no tags yet. Create one next to your list of notes.
+            You have no tags yet. Create one in the Tags box.
           </p>
         ) : (
           <div className="flex flex-wrap gap-x-4 gap-y-2">
@@ -235,7 +224,7 @@ export function NoteEditor({
         <Label htmlFor="note-body">Note</Label>
         <textarea
           id="note-body"
-          rows={14}
+          rows={10}
           value={body}
           onChange={(event) => setBody(event.target.value)}
           className="w-full resize-y rounded-md border border-input bg-transparent px-3 py-2 text-base shadow-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring md:text-sm"
@@ -246,9 +235,17 @@ export function NoteEditor({
           {error}
         </p>
       )}
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={pending || !dirty}>
           Save
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={pending}
+          onClick={onClose}
+        >
+          Close
         </Button>
         <span role="status" className="text-sm text-muted-foreground">
           {pending ? "Working…" : dirty ? "Unsaved changes" : note && "Saved"}
